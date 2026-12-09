@@ -3,7 +3,7 @@
 
 Hi {{ $manager->name }},
 
-Here is a summary of daily reports submitted by your team members for **{{ $dateLabel }}**.
+Here is a summary of daily reports submitted by employees for **{{ $dateLabel }}**.
 
 ---
 

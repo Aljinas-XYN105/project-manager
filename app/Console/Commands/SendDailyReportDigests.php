@@ -29,46 +29,31 @@ class SendDailyReportDigests extends Command
             return self::SUCCESS;
         }
 
-        // Group reports by their manager. Reports from users with no manager
-        // fall back to any active admin.
-        $fallbackAdmins = User::role('admin')->where('is_active', true)->get();
+        // Send all reports to every active admin.
+        $admins = User::role('admin')->where('is_active', true)->get();
 
-        $byManager = [];
-
-        foreach ($reports as $report) {
-            $manager = $report->user?->manager;
-
-            if (! $manager) {
-                // Send to all admins as fallback
-                foreach ($fallbackAdmins as $admin) {
-                    $byManager[$admin->id]['manager'] = $admin;
-                    $byManager[$admin->id]['reports'][] = $report;
-                }
-            } else {
-                $byManager[$manager->id]['manager'] = $manager;
-                $byManager[$manager->id]['reports'][] = $report;
-            }
+        if ($admins->isEmpty()) {
+            $this->warn('No active admin users found — nobody to send the digest to.');
+            return self::SUCCESS;
         }
 
+        $allReports = collect($reports);
         $sent = 0;
-        foreach ($byManager as $group) {
-            /** @var User $manager */
-            $manager       = $group['manager'];
-            $managerReports = collect($group['reports']);
 
-            if (! $manager->email) {
-                $this->warn("Skipping {$manager->name}: no email address.");
+        foreach ($admins as $admin) {
+            if (! $admin->email) {
+                $this->warn("Skipping {$admin->name}: no email address.");
                 continue;
             }
 
             try {
-                Mail::to($manager->email, $manager->name)
-                    ->send(new DailyReportDigest($manager, $managerReports, $date));
+                Mail::to($admin->email, $admin->name)
+                    ->send(new DailyReportDigest($admin, $allReports, $date));
 
-                $this->info("Sent digest to {$manager->name} ({$manager->email}) — {$managerReports->count()} report(s).");
+                $this->info("Sent digest to {$admin->name} ({$admin->email}) — {$allReports->count()} report(s).");
                 $sent++;
             } catch (\Throwable $e) {
-                $this->error("Failed to send to {$manager->name}: {$e->getMessage()}");
+                $this->error("Failed to send to {$admin->name}: {$e->getMessage()}");
             }
         }
 
