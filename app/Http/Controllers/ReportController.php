@@ -605,6 +605,278 @@ class ReportController extends Controller
         ]);
     }
 
+    // -------------------------------------------------------------------------
+    // Employee Progress — exports
+    // -------------------------------------------------------------------------
+
+    public function employeeProgressExportPdf(Request $request, User $user)
+    {
+        $from = Carbon::parse($request->input('from', now()->startOfMonth()->format('Y-m-d')));
+        $to   = Carbon::parse($request->input('to',   now()->format('Y-m-d')));
+
+        $entries = TimeEntry::with(['task.project'])
+            ->where('user_id', $user->id)
+            ->whereNotNull('stopped_at')
+            ->whereBetween('started_at', [$from->copy()->startOfDay(), $to->copy()->endOfDay()])
+            ->orderBy('started_at')
+            ->get();
+
+        $totalHours = round($entries->sum('duration_seconds') / 3600, 1);
+        $days       = $from->diffInDays($to) + 1;
+
+        $hoursByDay = $entries
+            ->groupBy(fn ($e) => $e->started_at->format('Y-m-d'))
+            ->map(fn ($day) => round($day->sum('duration_seconds') / 3600, 2))
+            ->sortKeys();
+
+        $tasks = $entries
+            ->filter(fn ($e) => $e->task_id)
+            ->groupBy('task_id')
+            ->map(function ($taskEntries) {
+                $task = $taskEntries->first()->task;
+                return [
+                    'task_id'         => $task->id,
+                    'title'           => $task->title,
+                    'ticket_number'   => $task->ticket_number,
+                    'project_name'    => $task->project?->name ?? '—',
+                    'status'          => $task->status,
+                    'estimated_hours' => $task->estimated_hours ? round($task->estimated_hours, 1) : null,
+                    'hours_logged'    => round($taskEntries->sum('duration_seconds') / 3600, 2),
+                ];
+            })
+            ->sortByDesc('hours_logged')
+            ->values();
+
+        $dailyReports = DailyReport::with('reportTasks')
+            ->where('user_id', $user->id)
+            ->whereBetween('report_date', [$from, $to])
+            ->orderByDesc('report_date')
+            ->get()
+            ->map(fn ($r) => [
+                'date'        => $r->report_date->format('D, M j'),
+                'total_hours' => $r->total_hours,
+                'task_count'  => $r->reportTasks->count(),
+                'summary'     => $r->summary,
+            ]);
+
+        $summary = [
+            'total_hours'   => $totalHours,
+            'task_count'    => $tasks->count(),
+            'avg_per_day'   => $days > 0 ? round($totalHours / $days, 1) : 0,
+            'reports_count' => $dailyReports->count(),
+        ];
+
+        $data = compact('user', 'from', 'to', 'summary', 'hoursByDay', 'tasks', 'dailyReports');
+        $data['employee'] = $user;
+
+        $path = $this->reportService->exportToPdf('reports.pdf.employee-progress', $data, 'portrait');
+        $filename = 'employee-progress-' . str($user->name)->slug() . '-' . $from->format('Y-m-d') . '.pdf';
+        return response()->download($path, $filename)->deleteFileAfterSend();
+    }
+
+    public function employeeProgressExportCsv(Request $request, User $user)
+    {
+        $from = Carbon::parse($request->input('from', now()->startOfMonth()->format('Y-m-d')));
+        $to   = Carbon::parse($request->input('to',   now()->format('Y-m-d')));
+
+        $entries = TimeEntry::with(['task.project'])
+            ->where('user_id', $user->id)
+            ->whereNotNull('stopped_at')
+            ->whereBetween('started_at', [$from->copy()->startOfDay(), $to->copy()->endOfDay()])
+            ->orderBy('started_at')
+            ->get();
+
+        $filename = 'employee-progress-' . str($user->name)->slug() . '-' . $from->format('Y-m-d') . '.csv';
+
+        return response()->streamDownload(function () use ($entries, $user, $from, $to) {
+            $handle = fopen('php://output', 'w');
+            fputcsv($handle, ['Employee Progress Report — ' . $user->name]);
+            fputcsv($handle, ['Period: ' . $from->format('M j, Y') . ' to ' . $to->format('M j, Y')]);
+            fputcsv($handle, []);
+
+            // Summary
+            $totalHours = round($entries->sum('duration_seconds') / 3600, 1);
+            fputcsv($handle, ['Summary']);
+            fputcsv($handle, ['Total Hours', 'Tasks Worked', 'Avg per Day', 'Daily Reports']);
+            $days = $from->diffInDays($to) + 1;
+            $taskCount = $entries->filter(fn ($e) => $e->task_id)->groupBy('task_id')->count();
+            $reportsCount = DailyReport::where('user_id', $user->id)->whereBetween('report_date', [$from, $to])->count();
+            fputcsv($handle, [
+                $totalHours . 'h',
+                $taskCount,
+                ($days > 0 ? round($totalHours / $days, 1) : 0) . 'h',
+                $reportsCount,
+            ]);
+            fputcsv($handle, []);
+
+            // Hours by day
+            fputcsv($handle, ['Hours by Day']);
+            fputcsv($handle, ['Date', 'Hours']);
+            $byDay = $entries->groupBy(fn ($e) => $e->started_at->format('Y-m-d'))->sortKeys();
+            foreach ($byDay as $date => $dayEntries) {
+                fputcsv($handle, [$date, round($dayEntries->sum('duration_seconds') / 3600, 2)]);
+            }
+            fputcsv($handle, []);
+
+            // Tasks
+            fputcsv($handle, ['Tasks Worked On']);
+            fputcsv($handle, ['Ticket', 'Task', 'Project', 'Status', 'Estimated Hours', 'Hours Logged']);
+            $byTask = $entries->filter(fn ($e) => $e->task_id)->groupBy('task_id')->sortByDesc(fn ($g) => $g->sum('duration_seconds'));
+            foreach ($byTask as $taskId => $taskEntries) {
+                $task = $taskEntries->first()->task;
+                fputcsv($handle, [
+                    $task->ticket_number ?? '',
+                    $task->title,
+                    $task->project?->name ?? '—',
+                    ucfirst(str_replace('_', ' ', $task->status)),
+                    $task->estimated_hours ? round($task->estimated_hours, 1) : '',
+                    round($taskEntries->sum('duration_seconds') / 3600, 2),
+                ]);
+            }
+            fclose($handle);
+        }, $filename, ['Content-Type' => 'text/csv']);
+    }
+
+    // -------------------------------------------------------------------------
+    // Project Progress — exports
+    // -------------------------------------------------------------------------
+
+    public function projectProgressExportPdf(Request $request, Project $project)
+    {
+        $from = Carbon::parse($request->input('from', $project->start_date?->format('Y-m-d') ?? now()->startOfMonth()->format('Y-m-d')));
+        $to   = Carbon::parse($request->input('to',   now()->format('Y-m-d')));
+
+        $tasks = Task::with(['assignees', 'timeEntries' => fn ($q) => $q->whereNotNull('stopped_at')
+                ->whereBetween('started_at', [$from->copy()->startOfDay(), $to->copy()->endOfDay()])])
+            ->where('project_id', $project->id)
+            ->whereNull('parent_id')
+            ->get();
+
+        $taskRows = $tasks->map(function ($task) {
+            $taskHours = round($task->timeEntries->sum('duration_seconds') / 3600, 2);
+            $byMember  = $task->timeEntries->groupBy('user_id')
+                ->map(fn ($e) => round($e->sum('duration_seconds') / 3600, 2));
+            return [
+                'id'              => $task->id,
+                'title'           => $task->title,
+                'ticket_number'   => $task->ticket_number,
+                'status'          => $task->status,
+                'estimated_hours' => $task->estimated_hours ? round($task->estimated_hours, 1) : null,
+                'hours_logged'    => $taskHours,
+                'burn_pct'        => $task->estimated_hours > 0 ? min(200, round($taskHours / $task->estimated_hours * 100)) : null,
+                'assignees'       => $task->assignees->map(fn ($u) => [
+                    'name'  => $u->name,
+                    'hours' => $byMember[$u->id] ?? 0,
+                ])->values(),
+            ];
+        })->sortByDesc('hours_logged')->values();
+
+        $allEntries     = TimeEntry::with('user')->where('project_id', $project->id)->whereNotNull('stopped_at')
+            ->whereBetween('started_at', [$from->copy()->startOfDay(), $to->copy()->endOfDay()])->get();
+        $totalHours     = round($allEntries->sum('duration_seconds') / 3600, 1);
+        $estimatedTotal = round($tasks->whereNotNull('estimated_hours')->sum('estimated_hours'), 1);
+        $burnRate       = $estimatedTotal > 0 ? min(200, round($totalHours / $estimatedTotal * 100)) : null;
+
+        $hoursByDay = $allEntries->groupBy(fn ($e) => $e->started_at->format('Y-m-d'))
+            ->map(fn ($d) => round($d->sum('duration_seconds') / 3600, 2))->sortKeys();
+
+        $byMember = $allEntries->groupBy('user_id')
+            ->map(fn ($e) => ['name' => $e->first()->user?->name ?? 'Unknown', 'hours' => round($e->sum('duration_seconds') / 3600, 2)])
+            ->sortByDesc('hours')->values();
+
+        $statusCounts = [
+            'todo'        => $tasks->where('status', 'todo')->count(),
+            'in_progress' => $tasks->whereIn('status', ['in_progress', 'in_review', 'qa_testing'])->count(),
+            'done'        => $tasks->where('status', 'done')->count(),
+        ];
+
+        $summary = [
+            'total_hours'       => $totalHours,
+            'estimated_hours'   => $estimatedTotal,
+            'burn_rate'         => $burnRate,
+            'tasks_total'       => $tasks->count(),
+            'tasks_done'        => $statusCounts['done'],
+            'tasks_in_progress' => $statusCounts['in_progress'],
+            'tasks_todo'        => $statusCounts['todo'],
+            'completion_pct'    => $tasks->count() > 0 ? round($statusCounts['done'] / $tasks->count() * 100) : 0,
+        ];
+
+        $data = compact('project', 'from', 'to', 'summary', 'taskRows', 'hoursByDay', 'byMember');
+        $data['tasks'] = $taskRows;
+
+        $path     = $this->reportService->exportToPdf('reports.pdf.project-progress', $data, 'portrait');
+        $filename = 'project-progress-' . str($project->name)->slug() . '-' . $from->format('Y-m-d') . '.pdf';
+        return response()->download($path, $filename)->deleteFileAfterSend();
+    }
+
+    public function projectProgressExportCsv(Request $request, Project $project)
+    {
+        $from = Carbon::parse($request->input('from', $project->start_date?->format('Y-m-d') ?? now()->startOfMonth()->format('Y-m-d')));
+        $to   = Carbon::parse($request->input('to',   now()->format('Y-m-d')));
+
+        $tasks      = Task::with(['assignees', 'timeEntries' => fn ($q) => $q->whereNotNull('stopped_at')
+                ->whereBetween('started_at', [$from->copy()->startOfDay(), $to->copy()->endOfDay()])])
+            ->where('project_id', $project->id)->whereNull('parent_id')->get();
+        $allEntries = TimeEntry::with('user')->where('project_id', $project->id)->whereNotNull('stopped_at')
+            ->whereBetween('started_at', [$from->copy()->startOfDay(), $to->copy()->endOfDay()])->get();
+
+        $filename = 'project-progress-' . str($project->name)->slug() . '-' . $from->format('Y-m-d') . '.csv';
+
+        return response()->streamDownload(function () use ($project, $from, $to, $tasks, $allEntries) {
+            $handle = fopen('php://output', 'w');
+            fputcsv($handle, ['Project Progress Report — ' . $project->name]);
+            fputcsv($handle, ['Period: ' . $from->format('M j, Y') . ' to ' . $to->format('M j, Y')]);
+            fputcsv($handle, []);
+
+            // Summary
+            $totalHours     = round($allEntries->sum('duration_seconds') / 3600, 1);
+            $estimatedTotal = round($tasks->whereNotNull('estimated_hours')->sum('estimated_hours'), 1);
+            $burnRate       = $estimatedTotal > 0 ? min(200, round($totalHours / $estimatedTotal * 100)) . '%' : '—';
+            $done           = $tasks->where('status', 'done')->count();
+            $completionPct  = $tasks->count() > 0 ? round($done / $tasks->count() * 100) : 0;
+            fputcsv($handle, ['Summary']);
+            fputcsv($handle, ['Hours Logged', 'Estimated Hours', 'Burn Rate', 'Tasks Done', 'Task Completion']);
+            fputcsv($handle, [$totalHours . 'h', $estimatedTotal ? $estimatedTotal . 'h' : '—', $burnRate, $done . '/' . $tasks->count(), $completionPct . '%']);
+            fputcsv($handle, []);
+
+            // Hours by day
+            fputcsv($handle, ['Hours by Day']);
+            fputcsv($handle, ['Date', 'Hours']);
+            $byDay = $allEntries->groupBy(fn ($e) => $e->started_at->format('Y-m-d'))->sortKeys();
+            foreach ($byDay as $date => $dayEntries) {
+                fputcsv($handle, [$date, round($dayEntries->sum('duration_seconds') / 3600, 2)]);
+            }
+            fputcsv($handle, []);
+
+            // By member
+            fputcsv($handle, ['Hours by Member']);
+            fputcsv($handle, ['Member', 'Hours']);
+            $byMember = $allEntries->groupBy('user_id')->map(fn ($e) => [$e->first()->user?->name ?? 'Unknown', round($e->sum('duration_seconds') / 3600, 2)])->sortByDesc(fn ($r) => $r[1]);
+            foreach ($byMember as $row) {
+                fputcsv($handle, $row);
+            }
+            fputcsv($handle, []);
+
+            // Tasks
+            fputcsv($handle, ['Tasks']);
+            fputcsv($handle, ['Ticket', 'Task', 'Status', 'Assignees', 'Estimated Hours', 'Hours Logged', 'Burn %']);
+            foreach ($tasks->sortByDesc(fn ($t) => $t->timeEntries->sum('duration_seconds')) as $task) {
+                $taskHours = round($task->timeEntries->sum('duration_seconds') / 3600, 2);
+                $burn      = $task->estimated_hours > 0 ? min(200, round($taskHours / $task->estimated_hours * 100)) . '%' : '—';
+                fputcsv($handle, [
+                    $task->ticket_number ?? '',
+                    $task->title,
+                    ucfirst(str_replace('_', ' ', $task->status)),
+                    $task->assignees->pluck('name')->join(', '),
+                    $task->estimated_hours ? round($task->estimated_hours, 1) : '',
+                    $taskHours,
+                    $burn,
+                ]);
+            }
+            fclose($handle);
+        }, $filename, ['Content-Type' => 'text/csv']);
+    }
+
     private function workingDaysBetween(Carbon $from, Carbon $to): int
     {
         $days    = 0;
