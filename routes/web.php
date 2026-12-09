@@ -126,6 +126,9 @@ Route::middleware(['auth', 'verified'])->group(function () {
         Route::get('leave', [ReportController::class, 'leaveReport'])->name('leave');
         Route::get('expenses', [ReportController::class, 'expenseReport'])->name('expenses');
         Route::get('attendance', [ReportController::class, 'attendanceReport'])->name('attendance');
+        Route::get('employees', [ReportController::class, 'employeeIndex'])->name('employee-index');
+        Route::get('employees/{user}', [ReportController::class, 'employeeProgress'])->name('employee-progress');
+        Route::get('project-progress/{project}', [ReportController::class, 'projectProgress'])->name('project-progress');
     });
 
     // Notifications

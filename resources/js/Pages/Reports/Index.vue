@@ -134,6 +134,17 @@ defineProps({
                         View report <svg class="w-4 h-4 ml-1 group-hover:translate-x-1 transition-transform" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M9 5l7 7-7 7"/></svg>
                     </div>
                 </a>
+
+                <a :href="route('reports.employee-index')" class="card-hover p-6 group">
+                    <div class="w-12 h-12 rounded-2xl bg-violet-100 dark:bg-violet-900/30 flex items-center justify-center mb-4 group-hover:scale-110 transition-transform">
+                        <i class="bi bi-person-lines-fill text-violet-600 dark:text-violet-400 text-xl"></i>
+                    </div>
+                    <h3 class="text-lg font-semibold text-slate-900 dark:text-white mb-1">Employee Progress</h3>
+                    <p class="text-sm text-slate-500 dark:text-slate-400">Detailed view of tasks, hours logged, and daily reports per employee with date range filtering.</p>
+                    <div class="mt-4 flex items-center text-violet-600 dark:text-violet-400 text-sm font-medium">
+                        View report <svg class="w-4 h-4 ml-1 group-hover:translate-x-1 transition-transform" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M9 5l7 7-7 7"/></svg>
+                    </div>
+                </a>
             </div>
 
             <!-- Saved Snapshots -->

@@ -3,11 +3,13 @@
 namespace App\Http\Controllers;
 
 use App\Models\Attendance;
+use App\Models\DailyReport;
 use App\Models\Expense;
 use App\Models\LeaveRequest;
 use App\Models\LeaveType;
 use App\Models\Project;
 use App\Models\ReportSnapshot;
+use App\Models\Task;
 use App\Models\Team;
 use App\Models\TimeEntry;
 use App\Models\User;
@@ -145,7 +147,8 @@ class ReportController extends Controller
                 'tasks_count' => $p->tasks_count,
                 'hours_logged'=> 0,
                 'due_date'    => $p->due_date?->format('M j, Y'),
-                'show_url'    => route('projects.show', $p),
+                'show_url'      => route('projects.show', $p),
+                'progress_url'  => route('reports.project-progress', $p),
             ]),
             'teams'   => $teams->map(fn ($t) => ['id' => $t->id, 'name' => $t->name])->values(),
             'filters' => $request->only('status', 'team_id'),
@@ -374,6 +377,231 @@ class ReportController extends Controller
             'to'           => $to->toDateString(),
             'users'        => $users->map(fn ($u) => ['id' => $u->id, 'name' => $u->name]),
             'filters'      => $request->only(['from', 'to', 'user_id']),
+        ]);
+    }
+
+    // -------------------------------------------------------------------------
+    // Employee Progress
+    // -------------------------------------------------------------------------
+
+    public function employeeIndex(Request $request)
+    {
+        $users = User::where('is_active', true)->orderBy('name')->get();
+
+        return Inertia::render('Reports/EmployeeIndex', [
+            'users' => $users->map(fn ($u) => [
+                'id'        => $u->id,
+                'name'      => $u->name,
+                'avatar_url'=> $u->avatar_url,
+                'job_title' => $u->job_title ?? $u->department,
+                'show_url'  => route('reports.employee-progress', $u),
+            ])->values(),
+        ]);
+    }
+
+    public function employeeProgress(Request $request, User $user)
+    {
+        $from = Carbon::parse($request->input('from', now()->startOfMonth()->format('Y-m-d')));
+        $to   = Carbon::parse($request->input('to',   now()->format('Y-m-d')));
+
+        // Time entries in range
+        $entries = TimeEntry::with(['task.project'])
+            ->where('user_id', $user->id)
+            ->whereNotNull('stopped_at')
+            ->whereBetween('started_at', [$from->copy()->startOfDay(), $to->copy()->endOfDay()])
+            ->orderBy('started_at')
+            ->get();
+
+        // Summary
+        $totalSeconds = $entries->sum('duration_seconds');
+        $totalHours   = round($totalSeconds / 3600, 1);
+        $days         = $from->diffInDays($to) + 1;
+
+        // Hours by day (chart data)
+        $hoursByDay = $entries
+            ->groupBy(fn ($e) => $e->started_at->format('Y-m-d'))
+            ->map(fn ($day) => round($day->sum('duration_seconds') / 3600, 2))
+            ->sortKeys();
+
+        // Tasks worked on (grouped by task)
+        $byTask = $entries
+            ->filter(fn ($e) => $e->task_id)
+            ->groupBy('task_id')
+            ->map(function ($taskEntries) {
+                $task = $taskEntries->first()->task;
+                return [
+                    'task_id'         => $task->id,
+                    'title'           => $task->title,
+                    'ticket_number'   => $task->ticket_number,
+                    'project_name'    => $task->project?->name ?? '—',
+                    'project_color'   => $task->project?->color ?? '#6366f1',
+                    'status'          => $task->status,
+                    'estimated_hours' => $task->estimated_hours ? round($task->estimated_hours, 1) : null,
+                    'hours_logged'    => round($taskEntries->sum('duration_seconds') / 3600, 2),
+                    'entry_count'     => $taskEntries->count(),
+                    'show_url'        => route('projects.tasks.show', $task),
+                ];
+            })
+            ->sortByDesc('hours_logged')
+            ->values();
+
+        // Manual (no task) entries
+        $manualHours = round($entries->whereNull('task_id')->sum('duration_seconds') / 3600, 2);
+
+        // Daily reports in range
+        $dailyReports = DailyReport::with('reportTasks')
+            ->where('user_id', $user->id)
+            ->whereBetween('report_date', [$from, $to])
+            ->orderByDesc('report_date')
+            ->get()
+            ->map(fn ($r) => [
+                'id'         => $r->id,
+                'date'       => $r->report_date->format('D, M j'),
+                'total_hours'=> $r->total_hours,
+                'task_count' => $r->reportTasks->count(),
+                'summary'    => $r->summary,
+                'show_url'   => route('daily-reports.show', $r),
+            ]);
+
+        return Inertia::render('Reports/EmployeeProgress', [
+            'employee'    => [
+                'id'        => $user->id,
+                'name'      => $user->name,
+                'avatar_url'=> $user->avatar_url,
+                'job_title' => $user->job_title ?? $user->department,
+                'email'     => $user->email,
+            ],
+            'from'        => $from->format('Y-m-d'),
+            'to'          => $to->format('Y-m-d'),
+            'summary'     => [
+                'total_hours'   => $totalHours,
+                'task_count'    => $byTask->count(),
+                'avg_per_day'   => $days > 0 ? round($totalHours / $days, 1) : 0,
+                'reports_count' => $dailyReports->count(),
+                'manual_hours'  => $manualHours,
+            ],
+            'hours_by_day'  => $hoursByDay,
+            'tasks'         => $byTask,
+            'daily_reports' => $dailyReports,
+            'users'         => User::where('is_active', true)->orderBy('name')
+                ->get()->map(fn ($u) => [
+                    'id'   => $u->id,
+                    'name' => $u->name,
+                    'show_url' => route('reports.employee-progress', $u),
+                ])->values(),
+        ]);
+    }
+
+    // -------------------------------------------------------------------------
+    // Project Progress
+    // -------------------------------------------------------------------------
+
+    public function projectProgress(Request $request, Project $project)
+    {
+        $from = Carbon::parse($request->input('from', $project->start_date?->format('Y-m-d') ?? now()->startOfMonth()->format('Y-m-d')));
+        $to   = Carbon::parse($request->input('to',   now()->format('Y-m-d')));
+
+        // All tasks for this project (non-archived, non-deleted)
+        $tasks = Task::with(['assignees', 'timeEntries' => fn ($q) => $q->whereNotNull('stopped_at')
+                ->whereBetween('started_at', [$from->copy()->startOfDay(), $to->copy()->endOfDay()])
+            ])
+            ->where('project_id', $project->id)
+            ->whereNull('parent_id')
+            ->get();
+
+        // Hours per task
+        $taskRows = $tasks->map(function ($task) {
+            $taskHours = round($task->timeEntries->sum('duration_seconds') / 3600, 2);
+
+            // Hours per assignee for this task
+            $byMember = $task->timeEntries
+                ->groupBy('user_id')
+                ->map(fn ($entries) => round($entries->sum('duration_seconds') / 3600, 2));
+
+            return [
+                'id'              => $task->id,
+                'title'           => $task->title,
+                'ticket_number'   => $task->ticket_number,
+                'status'          => $task->status,
+                'priority'        => $task->priority,
+                'estimated_hours' => $task->estimated_hours ? round($task->estimated_hours, 1) : null,
+                'hours_logged'    => $taskHours,
+                'burn_pct'        => $task->estimated_hours > 0 ? min(200, round($taskHours / $task->estimated_hours * 100)) : null,
+                'assignees'       => $task->assignees->map(fn ($u) => [
+                    'id'         => $u->id,
+                    'name'       => $u->name,
+                    'avatar_url' => $u->avatar_url,
+                    'hours'      => $byMember[$u->id] ?? 0,
+                ])->values(),
+                'show_url'        => route('projects.tasks.show', $task),
+            ];
+        })->sortByDesc('hours_logged')->values();
+
+        // All time entries for the project in range
+        $allEntries = TimeEntry::with('user')
+            ->where('project_id', $project->id)
+            ->whereNotNull('stopped_at')
+            ->whereBetween('started_at', [$from->copy()->startOfDay(), $to->copy()->endOfDay()])
+            ->get();
+
+        $totalHours     = round($allEntries->sum('duration_seconds') / 3600, 1);
+        $estimatedTotal = round($tasks->whereNotNull('estimated_hours')->sum('estimated_hours'), 1);
+        $burnRate       = $estimatedTotal > 0 ? min(200, round($totalHours / $estimatedTotal * 100)) : null;
+
+        // Hours by day
+        $hoursByDay = $allEntries
+            ->groupBy(fn ($e) => $e->started_at->format('Y-m-d'))
+            ->map(fn ($day) => round($day->sum('duration_seconds') / 3600, 2))
+            ->sortKeys();
+
+        // Hours by member
+        $byMember = $allEntries
+            ->groupBy('user_id')
+            ->map(fn ($entries) => [
+                'name'       => $entries->first()->user?->name ?? 'Unknown',
+                'avatar_url' => $entries->first()->user?->avatar_url ?? '',
+                'hours'      => round($entries->sum('duration_seconds') / 3600, 2),
+            ])
+            ->sortByDesc('hours')
+            ->values();
+
+        $statusCounts = [
+            'todo'        => $tasks->where('status', 'todo')->count(),
+            'in_progress' => $tasks->whereIn('status', ['in_progress', 'in_review', 'qa_testing'])->count(),
+            'done'        => $tasks->where('status', 'done')->count(),
+        ];
+
+        return Inertia::render('Reports/ProjectProgress', [
+            'project'    => [
+                'id'          => $project->id,
+                'name'        => $project->name,
+                'color'       => $project->color ?? '#6366f1',
+                'status'      => $project->status,
+                'start_date'  => $project->start_date?->format('M j, Y'),
+                'due_date'    => $project->due_date?->format('M j, Y'),
+                'budget'      => $project->budget,
+                'show_url'    => route('projects.show', $project),
+            ],
+            'from'       => $from->format('Y-m-d'),
+            'to'         => $to->format('Y-m-d'),
+            'summary'    => [
+                'total_hours'      => $totalHours,
+                'estimated_hours'  => $estimatedTotal,
+                'burn_rate'        => $burnRate,
+                'tasks_total'      => $tasks->count(),
+                'tasks_done'       => $statusCounts['done'],
+                'tasks_in_progress'=> $statusCounts['in_progress'],
+                'tasks_todo'       => $statusCounts['todo'],
+                'completion_pct'   => $tasks->count() > 0 ? round($statusCounts['done'] / $tasks->count() * 100) : 0,
+            ],
+            'tasks'        => $taskRows,
+            'hours_by_day' => $hoursByDay,
+            'by_member'    => $byMember,
+            'projects'     => Project::orderBy('name')->get()->map(fn ($p) => [
+                'id'   => $p->id,
+                'name' => $p->name,
+                'show_url' => route('reports.project-progress', $p),
+            ])->values(),
         ]);
     }
 

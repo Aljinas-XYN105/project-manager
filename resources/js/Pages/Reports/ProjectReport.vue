@@ -101,6 +101,9 @@ function resetFilters() {
                                     </td>
                                     <td class="px-5 py-4 text-slate-700 dark:text-slate-300">{{ p.tasks_count }}</td>
                                     <td class="px-5 py-4 text-slate-500 text-xs">{{ p.due_date || '—' }}</td>
+                                    <td class="px-5 py-4">
+                                        <a :href="p.progress_url" class="text-xs text-violet-600 dark:text-violet-400 hover:underline font-medium whitespace-nowrap">Progress →</a>
+                                    </td>
                                 </tr>
                             </template>
                             <tr v-else>
