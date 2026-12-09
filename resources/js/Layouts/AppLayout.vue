@@ -689,6 +689,44 @@
     </Transition>
   </Teleport>
 
+  <!-- Idle warning modal -->
+  <Teleport to="body">
+    <Transition name="ot-fade">
+      <div v-if="idleWarningOpen"
+           class="fixed inset-0 z-[9999] flex items-center justify-center p-4"
+           style="background:rgba(15,23,42,.75);backdrop-filter:blur(4px)">
+        <div class="w-full max-w-sm rounded-2xl overflow-hidden shadow-2xl"
+             style="background:#1e293b;border:1.5px solid #6366f1">
+          <div class="px-6 pt-6 pb-4 text-center">
+            <div class="w-14 h-14 rounded-full mx-auto mb-3 flex items-center justify-center"
+                 style="background:rgba(99,102,241,.15)">
+              <i class="bi bi-shield-lock text-2xl" style="color:#6366f1"></i>
+            </div>
+            <h2 class="text-lg font-bold text-white mb-1">Still there?</h2>
+            <p class="text-sm text-slate-400">
+              You've been inactive for a while. For your security, you'll be automatically logged out.
+            </p>
+            <p class="text-xs mt-3 font-medium" style="color:#a5b4fc">
+              Auto-logout in <span class="font-mono">{{ fmtCountdown(idleCountdownSecs) }}</span>
+            </p>
+          </div>
+          <div class="flex gap-3 px-6 pb-6">
+            <button @click="dismissIdleWarning"
+                    class="flex-1 py-2.5 rounded-xl text-sm font-semibold transition-colors"
+                    style="background:#6366f1;color:#fff">
+              <i class="bi bi-hand-thumbs-up mr-1"></i> I'm still here
+            </button>
+            <button @click="idleLogout"
+                    class="flex-1 py-2.5 rounded-xl text-sm font-semibold transition-colors"
+                    style="background:#334155;color:#e2e8f0">
+              <i class="bi bi-box-arrow-right mr-1"></i> Log out
+            </button>
+          </div>
+        </div>
+      </div>
+    </Transition>
+  </Teleport>
+
   <ConfirmDialog />
 </template>
 
@@ -1137,6 +1175,73 @@ function toggleClock() {
   sendPresence(presenceClockedIn.value ? '/attendance/clock-out' : '/attendance/clock-in', 'post');
 }
 
+// ── Idle detection (auto-logout after 2 h inactivity) ──────────
+const IDLE_MS            = 2 * 60 * 60 * 1000; // 2 hours
+const IDLE_KEY           = 'idle_autoout_at';
+const idleWarningOpen    = ref(false);
+const idleCountdownSecs  = ref(600);
+let   idleLastActivity   = Date.now();
+let   idleCheckTimer     = null;
+let   idleCountdownTimer = null;
+
+function resetIdleTimer() {
+  idleLastActivity = Date.now();
+  if (idleWarningOpen.value) dismissIdleWarning();
+}
+
+function startIdleCountdown(remainingSecs = 600) {
+  idleCountdownSecs.value = remainingSecs;
+  try { sessionStorage.setItem(IDLE_KEY, String(Date.now() + remainingSecs * 1000)); } catch (_) {}
+  clearInterval(idleCountdownTimer);
+  idleCountdownTimer = setInterval(() => {
+    idleCountdownSecs.value--;
+    if (idleCountdownSecs.value <= 0) {
+      clearInterval(idleCountdownTimer);
+      try { sessionStorage.removeItem(IDLE_KEY); } catch (_) {}
+      idleWarningOpen.value = false;
+      idleLogout();
+    }
+  }, 1000);
+}
+
+function dismissIdleWarning() {
+  idleWarningOpen.value = false;
+  clearInterval(idleCountdownTimer);
+  try { sessionStorage.removeItem(IDLE_KEY); } catch (_) {}
+  idleLastActivity = Date.now();
+  idleCheckTimer = setTimeout(checkIdle, 60 * 1000);
+}
+
+async function idleLogout() {
+  idleWarningOpen.value = false;
+  clearInterval(idleCountdownTimer);
+  try { sessionStorage.removeItem(IDLE_KEY); } catch (_) {}
+  if (presenceClockedIn.value) {
+    try { await window.axios.post('/attendance/clock-out'); } catch (_) {}
+  }
+  router.post(route('logout'));
+}
+
+function checkIdle() {
+  if (idleWarningOpen.value) return;
+  const elapsed = Date.now() - idleLastActivity;
+  if (elapsed >= IDLE_MS) {
+    idleWarningOpen.value = true;
+    playAlertSound();
+    // Resume persisted countdown if one was pending
+    try {
+      const stored = sessionStorage.getItem(IDLE_KEY);
+      const secsLeft = stored ? Math.round((Number(stored) - Date.now()) / 1000) : 600;
+      startIdleCountdown(Math.max(1, secsLeft));
+    } catch (_) {
+      startIdleCountdown();
+    }
+  } else {
+    const untilIdle = IDLE_MS - elapsed;
+    idleCheckTimer = setTimeout(checkIdle, Math.min(untilIdle, 60 * 1000));
+  }
+}
+
 // ── Multi-timer widget ─────────────────────────────────────────
 const timerOpen         = ref(false);
 const timerEntries      = ref([]);
@@ -1260,6 +1365,29 @@ onMounted(() => {
 
   document.addEventListener('keydown', onKeydown);
   window.addEventListener('beforeunload', sendBeaconClockOut);
+
+  // Idle detection — reset timer on any user interaction
+  ['mousemove', 'keydown', 'touchstart', 'click', 'scroll'].forEach(
+    evt => document.addEventListener(evt, resetIdleTimer, { passive: true })
+  );
+  // Resume persisted idle countdown if present (e.g. after navigation while modal was open)
+  try {
+    const stored = sessionStorage.getItem(IDLE_KEY);
+    if (stored) {
+      const secsLeft = Math.round((Number(stored) - Date.now()) / 1000);
+      if (secsLeft <= 0) {
+        sessionStorage.removeItem(IDLE_KEY);
+        idleLogout();
+      } else {
+        idleWarningOpen.value = true;
+        startIdleCountdown(secsLeft);
+      }
+    } else {
+      idleCheckTimer = setTimeout(checkIdle, 60 * 1000);
+    }
+  } catch (_) {
+    idleCheckTimer = setTimeout(checkIdle, 60 * 1000);
+  }
   refreshTimers();
   fetchNotifs();
   tickPresence();
@@ -1312,6 +1440,11 @@ onUnmounted(() => {
   clearInterval(notifPoll);
   clearTimeout(overtimeAlertTimer);
   clearInterval(overtimeCountdownTimer);
+  clearTimeout(idleCheckTimer);
+  clearInterval(idleCountdownTimer);
+  ['mousemove', 'keydown', 'touchstart', 'click', 'scroll'].forEach(
+    evt => document.removeEventListener(evt, resetIdleTimer)
+  );
   if (chatEchoChannel) chatEchoChannel.stopListening('.message.sent');
 });
 
