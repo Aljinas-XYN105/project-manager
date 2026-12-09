@@ -23,9 +23,9 @@ function applyFilters() {
     router.get(route('reports.employee-progress', props.employee.id), form.value)
 }
 
-function exportUrl(type) {
+function exportUrl() {
     const params = new URLSearchParams({ from: form.value.from, to: form.value.to })
-    return route('reports.employee-progress.export.' + type, props.employee.id) + '?' + params.toString()
+    return route('reports.employee-progress.export', props.employee.id) + '?' + params.toString()
 }
 
 function goToEmployee(url) {
@@ -101,16 +101,9 @@ const chartDays = computed(() => {
                     </div>
                     <button type="submit" class="btn-primary">Apply</button>
 
-                    <div class="ml-auto flex gap-2">
-                        <a :href="exportUrl('pdf')" target="_blank"
-                           class="btn-secondary btn-sm flex items-center gap-1.5">
-                            <i class="bi bi-file-earmark-pdf text-rose-500"></i> PDF
-                        </a>
-                        <a :href="exportUrl('csv')"
-                           class="btn-secondary btn-sm flex items-center gap-1.5">
-                            <i class="bi bi-file-earmark-spreadsheet text-emerald-500"></i> Excel / CSV
-                        </a>
-                    </div>
+                    <a :href="exportUrl()" class="ml-auto btn-secondary btn-sm flex items-center gap-1.5">
+                        <i class="bi bi-file-earmark-spreadsheet text-emerald-500"></i> Export Excel
+                    </a>
                 </form>
             </div>
 

@@ -30,8 +30,8 @@ function applyFilters() {
 function resetFilters() {
     router.get(route('reports.leave'))
 }
-function exportPdf() {
-    window.location.href = route('reports.leave') + '?' + new URLSearchParams({ ...form.value, export: 'pdf' })
+function exportExcel() {
+    window.location.href = route('reports.leave') + '?' + new URLSearchParams({ ...form.value, export: '1' })
 }
 
 const statusClass = {
@@ -54,8 +54,8 @@ const statusClass = {
                     <h1 class="page-title">Leave Report</h1>
                     <p class="text-sm text-slate-500 dark:text-slate-400 mt-1">Leave requests by employee, type, and status</p>
                 </div>
-                <button @click="exportPdf" class="btn-secondary btn-sm">
-                    <i class="bi bi-file-earmark-pdf"></i> Export PDF
+                <button @click="exportExcel" class="btn-secondary btn-sm">
+                    <i class="bi bi-file-earmark-spreadsheet text-emerald-500"></i> Export Excel
                 </button>
             </div>
 

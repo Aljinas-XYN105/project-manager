@@ -29,6 +29,10 @@ function resetFilters() {
     router.get(route('reports.attendance'))
 }
 
+function exportExcel() {
+    window.location.href = route('reports.attendance') + '?' + new URLSearchParams({ ...form.value, export: '1' })
+}
+
 function fmtMins(m) {
     if (!m) return '0h 00m'
     return `${Math.floor(m / 60)}h ${String(m % 60).padStart(2, '0')}m`
@@ -84,6 +88,9 @@ function sortIcon(key) {
                         <span class="ml-2 text-slate-400">· {{ working_days }} working day{{ working_days !== 1 ? 's' : '' }}</span>
                     </p>
                 </div>
+                <button @click="exportExcel" class="btn-secondary btn-sm">
+                    <i class="bi bi-file-earmark-spreadsheet text-emerald-500"></i> Export Excel
+                </button>
             </div>
 
             <!-- Summary cards -->

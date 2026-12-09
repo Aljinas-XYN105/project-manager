@@ -33,8 +33,8 @@ function resetFilters() {
     router.get(route('reports.time'))
 }
 
-function exportPdf() {
-    window.location.href = route('reports.time') + '?' + new URLSearchParams({ ...form.value, export: 'pdf' })
+function exportExcel() {
+    window.location.href = route('reports.time') + '?' + new URLSearchParams({ ...form.value, export: '1' })
 }
 </script>
 
@@ -51,9 +51,8 @@ function exportPdf() {
                     <h1 class="page-title">Time Report</h1>
                     <p class="text-sm text-slate-500 dark:text-slate-400 mt-1">{{ from }} — {{ to }}</p>
                 </div>
-                <button @click="exportPdf" class="btn-secondary btn-sm">
-                    <svg class="w-4 h-4" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M7 21h10a2 2 0 002-2V9.414a1 1 0 00-.293-.707l-5.414-5.414A1 1 0 0012.586 3H7a2 2 0 00-2 2v14a2 2 0 002 2z"/></svg>
-                    Export PDF
+                <button @click="exportExcel" class="btn-secondary btn-sm">
+                    <i class="bi bi-file-earmark-spreadsheet text-emerald-500"></i> Export Excel
                 </button>
             </div>
 

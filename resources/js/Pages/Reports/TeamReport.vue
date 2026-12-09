@@ -25,6 +25,9 @@ function applyFilters() {
 function resetFilters() {
     router.get(route('reports.teams'))
 }
+function exportExcel() {
+    window.location.href = route('reports.teams') + '?' + new URLSearchParams({ ...form.value, export: '1' })
+}
 
 function rateColor(rate) {
     if (rate >= 80) return '#22c55e'
@@ -46,6 +49,9 @@ function rateColor(rate) {
                     <h1 class="page-title">Team Report</h1>
                     <p class="text-sm text-slate-500 dark:text-slate-400 mt-1">Member workload and productivity metrics</p>
                 </div>
+                <button @click="exportExcel" class="btn-secondary btn-sm">
+                    <i class="bi bi-file-earmark-spreadsheet text-emerald-500"></i> Export Excel
+                </button>
             </div>
 
             <!-- Filters -->

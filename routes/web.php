@@ -128,11 +128,9 @@ Route::middleware(['auth', 'verified'])->group(function () {
         Route::get('attendance', [ReportController::class, 'attendanceReport'])->name('attendance');
         Route::get('employees', [ReportController::class, 'employeeIndex'])->name('employee-index');
         Route::get('employees/{user}', [ReportController::class, 'employeeProgress'])->name('employee-progress');
-        Route::get('employees/{user}/export/pdf', [ReportController::class, 'employeeProgressExportPdf'])->name('employee-progress.export.pdf');
-        Route::get('employees/{user}/export/csv', [ReportController::class, 'employeeProgressExportCsv'])->name('employee-progress.export.csv');
+        Route::get('employees/{user}/export', [ReportController::class, 'employeeProgressExport'])->name('employee-progress.export');
         Route::get('project-progress/{project}', [ReportController::class, 'projectProgress'])->name('project-progress');
-        Route::get('project-progress/{project}/export/pdf', [ReportController::class, 'projectProgressExportPdf'])->name('project-progress.export.pdf');
-        Route::get('project-progress/{project}/export/csv', [ReportController::class, 'projectProgressExportCsv'])->name('project-progress.export.csv');
+        Route::get('project-progress/{project}/export', [ReportController::class, 'projectProgressExport'])->name('project-progress.export');
     });
 
     // Notifications
