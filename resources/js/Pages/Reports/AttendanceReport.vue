@@ -211,7 +211,12 @@ function sortIcon(key) {
                                     <div class="flex items-center gap-3">
                                         <img :src="row.avatar_url" :alt="row.user_name"
                                              class="w-8 h-8 rounded-full object-cover flex-shrink-0">
-                                        <span class="font-medium text-slate-800 dark:text-slate-200">{{ row.user_name }}</span>
+                                        <div>
+                                            <p class="font-medium text-slate-800 dark:text-slate-200">{{ row.user_name }}</p>
+                                            <a v-if="row.progress_url" :href="row.progress_url" class="text-[10px] text-violet-600 dark:text-violet-400 hover:underline flex items-center gap-0.5">
+                                                <i class="bi bi-graph-up"></i> Progress
+                                            </a>
+                                        </div>
                                     </div>
                                 </td>
 

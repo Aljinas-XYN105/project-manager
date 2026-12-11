@@ -89,11 +89,17 @@ class ReportController extends Controller
             return Excel::download(new ArrayExport($rows, [1], 7), $filename);
         }
 
-        // Aggregate in DB — avoids loading all rows into memory
+        $totalSecs   = (clone $query)->sum('duration_seconds');
+        $totalHours  = round($totalSecs / 3600, 1);
+        $days        = max(1, $from->diffInDays($to) + 1);
+
         $summary = [
-            'total_hours'    => round((clone $query)->sum('duration_seconds') / 3600, 1),
-            'billable_hours' => round((clone $query)->where('is_billable', true)->sum('duration_seconds') / 3600, 1),
-            'entry_count'    => (clone $query)->count(),
+            'total_hours'       => $totalHours,
+            'billable_hours'    => round((clone $query)->where('is_billable', true)->sum('duration_seconds') / 3600, 1),
+            'non_billable_hours'=> round((clone $query)->where('is_billable', false)->sum('duration_seconds') / 3600, 1),
+            'entry_count'       => (clone $query)->count(),
+            'avg_per_day'       => round($totalHours / $days, 1),
+            'active_members'    => (clone $query)->distinct('user_id')->count('user_id'),
         ];
 
         $entries = $query->orderByDesc('started_at')->paginate(25);
@@ -109,6 +115,27 @@ class ReportController extends Controller
             ->orderByDesc('hours')
             ->get();
 
+        $byUser = TimeEntry::query()
+            ->join('users', 'time_entries.user_id', '=', 'users.id')
+            ->selectRaw('users.id, users.name as user_name, users.avatar as avatar, sum(duration_seconds)/3600 as hours, count(*) as entry_count')
+            ->whereNotNull('stopped_at')
+            ->whereBetween('started_at', [$from->startOfDay(), $to->copy()->endOfDay()])
+            ->when($request->filled('project_id'), fn($q) => $q->where('time_entries.project_id', $request->project_id))
+            ->when($request->filled('user_id'), fn($q) => $q->where('time_entries.user_id', $request->user_id))
+            ->groupBy('users.id', 'users.name', 'users.avatar')
+            ->orderByDesc('hours')
+            ->get();
+
+        $byDay = TimeEntry::query()
+            ->selectRaw('DATE(started_at) as day, sum(duration_seconds)/3600 as hours')
+            ->whereNotNull('stopped_at')
+            ->whereBetween('started_at', [$from->startOfDay(), $to->copy()->endOfDay()])
+            ->when($request->filled('project_id'), fn($q) => $q->where('project_id', $request->project_id))
+            ->when($request->filled('user_id'), fn($q) => $q->where('user_id', $request->user_id))
+            ->groupBy('day')
+            ->orderBy('day')
+            ->pluck('hours', 'day');
+
         $projects = Project::orderBy('name')->get();
         $users    = User::where('is_active', true)->orderBy('name')->get();
 
@@ -122,15 +149,28 @@ class ReportController extends Controller
                 'hours' => round($r->hours, 1),
                 'pct'   => $summary['total_hours'] > 0 ? round($r->hours / $summary['total_hours'] * 100) : 0,
             ])->values(),
+            'by_user' => $byUser->map(fn ($r) => [
+                'name'        => $r->user_name,
+                'avatar_url'  => $r->avatar ? asset('storage/' . $r->avatar) : '',
+                'hours'       => round($r->hours, 1),
+                'entry_count' => $r->entry_count,
+                'pct'         => $summary['total_hours'] > 0 ? round($r->hours / $summary['total_hours'] * 100) : 0,
+                'progress_url'=> route('reports.employee-progress', $r->id),
+            ])->values(),
+            'hours_by_day' => $byDay->map(fn ($h) => round($h, 2)),
             'entries'  => $entries->through(fn ($e) => [
-                'id'               => $e->id,
-                'date'             => $e->started_at->format('M j'),
-                'user_name'        => $e->user?->name ?? '—',
-                'user_avatar'      => $e->user?->avatar_url ?? '',
-                'project'          => $e->project?->name ?? '—',
-                'task'             => $e->task?->title ?? 'Manual entry',
-                'duration'         => $e->duration_formatted ?? '',
-                'is_billable'      => $e->is_billable,
+                'id'          => $e->id,
+                'date'        => $e->started_at->format('M j'),
+                'full_date'   => $e->started_at->format('Y-m-d'),
+                'started_at'  => $e->started_at->format('H:i'),
+                'stopped_at'  => $e->stopped_at?->format('H:i') ?? '—',
+                'user_name'   => $e->user?->name ?? '—',
+                'user_avatar' => $e->user?->avatar_url ?? '',
+                'project'     => $e->project?->name ?? '—',
+                'project_color'=> $e->project?->color ?? '#6366f1',
+                'task'        => $e->task?->title ?? 'Manual entry',
+                'duration'    => $e->duration_formatted ?? '',
+                'is_billable' => $e->is_billable,
             ]),
             'projects' => $projects->map(fn ($p) => ['id' => $p->id, 'name' => $p->name])->values(),
             'users'    => $users->map(fn ($u) => ['id' => $u->id, 'name' => $u->name])->values(),
@@ -223,21 +263,35 @@ class ReportController extends Controller
             return Excel::download(new ArrayExport($rows, [1], 4), $filename);
         }
 
+        $memberRows = $members->map(fn ($m) => [
+            'id'              => $m->id,
+            'name'            => $m->name,
+            'avatar_url'      => $m->avatar_url,
+            'job_title'       => $m->job_title ?? $m->department ?? $m->email,
+            'department'      => $m->department,
+            'assigned_count'  => $m->assigned_count,
+            'completed_count' => $m->completed_count,
+            'overdue_count'   => $m->overdue_count,
+            'hours_logged'    => $m->hours_logged,
+            'completion_rate' => $m->assigned_count > 0 ? round($m->completed_count / $m->assigned_count * 100) : 0,
+            'show_url'        => route('users.show', $m),
+            'progress_url'    => route('reports.employee-progress', $m),
+        ])->values();
+
+        $topPerformer = $memberRows->sortByDesc('completion_rate')->first();
+
         return Inertia::render('Reports/TeamReport', [
             'from'    => $from->format('Y-m-d'),
             'to'      => $to->format('Y-m-d'),
-            'members' => $members->map(fn ($m) => [
-                'id'              => $m->id,
-                'name'            => $m->name,
-                'avatar_url'      => $m->avatar_url,
-                'job_title'       => $m->job_title ?? $m->email,
-                'assigned_count'  => $m->assigned_count,
-                'completed_count' => $m->completed_count,
-                'overdue_count'   => $m->overdue_count,
-                'hours_logged'    => $m->hours_logged,
-                'completion_rate' => $m->assigned_count > 0 ? round($m->completed_count / $m->assigned_count * 100) : 0,
-                'show_url'        => route('users.show', $m),
-            ])->values(),
+            'summary' => [
+                'total_members'   => $memberRows->count(),
+                'total_hours'     => $memberRows->sum('hours_logged'),
+                'avg_completion'  => $memberRows->count() > 0 ? round($memberRows->avg('completion_rate')) : 0,
+                'total_tasks_done'=> $memberRows->sum('completed_count'),
+                'total_overdue'   => $memberRows->sum('overdue_count'),
+                'top_performer'   => $topPerformer ? $topPerformer['name'] : null,
+            ],
+            'members' => $memberRows,
             'teams'   => $teams->map(fn ($t) => ['id' => $t->id, 'name' => $t->name])->values(),
             'filters' => $request->only('from', 'to', 'team_id'),
         ]);
@@ -289,6 +343,28 @@ class ReportController extends Controller
             return Excel::download(new ArrayExport($rows, [1], 7), $filename);
         }
 
+        $byType = (clone $query)->with('type')
+            ->where('status', 'approved')
+            ->get()
+            ->groupBy('leave_type_id')
+            ->map(fn ($items) => [
+                'type'  => $items->first()->type?->name ?? '—',
+                'color' => $items->first()->type?->color ?? 'slate',
+                'count' => $items->count(),
+                'days'  => $items->sum('days'),
+            ])->values();
+
+        $byEmployee = (clone $query)->with('user')
+            ->where('status', 'approved')
+            ->get()
+            ->groupBy('user_id')
+            ->map(fn ($items) => [
+                'name'       => $items->first()->user?->name ?? '—',
+                'avatar_url' => $items->first()->user?->avatar_url ?? '',
+                'days'       => $items->sum('days'),
+                'count'      => $items->count(),
+            ])->sortByDesc('days')->values();
+
         $leaves    = $query->orderByDesc('start_date')->paginate(25)->withQueryString();
         $users     = User::where('is_active', true)->orderBy('name')->get();
         $leaveTypes = LeaveType::orderBy('name')->get();
@@ -305,11 +381,16 @@ class ReportController extends Controller
                 'type_color'  => $l->type?->color ?? 'slate',
                 'days'        => $l->days,
                 'date_range'  => $l->date_range,
+                'start_date'  => $l->start_date->format('M j, Y'),
+                'end_date'    => $l->end_date->format('M j, Y'),
+                'reason'      => $l->reason,
                 'status'      => $l->status,
                 'status_label'=> ucfirst($l->status),
                 'reviewer'    => $l->reviewer?->name,
                 'reviewed_at' => $l->reviewed_at?->diffForHumans(),
             ]),
+            'by_type'     => $byType,
+            'by_employee' => $byEmployee,
             'users'       => $users->map(fn ($u) => ['id' => $u->id, 'name' => $u->name])->values(),
             'leave_types' => $leaveTypes->map(fn ($t) => ['id' => $t->id, 'name' => $t->name])->values(),
             'filters'     => $request->only('from', 'to', 'user_id', 'status', 'type_id'),
@@ -366,23 +447,41 @@ class ReportController extends Controller
             return Excel::download(new ArrayExport($rows, [1], 7), $filename);
         }
 
+        $byEmployee = (clone $query)->with('user')
+            ->where('status', 'approved')
+            ->get()
+            ->groupBy('user_id')
+            ->map(fn ($items) => [
+                'name'       => $items->first()->user?->name ?? '—',
+                'avatar_url' => $items->first()->user?->avatar_url ?? '',
+                'total'      => number_format($items->sum('amount'), 2),
+                'count'      => $items->count(),
+            ])->sortByDesc(fn ($r) => (float) str_replace(',', '', $r['total']))->values();
+
         $expenses   = $query->orderByDesc('expense_date')->paginate(25)->withQueryString();
         $users      = User::where('is_active', true)->orderBy('name')->get();
         $categories = Expense::CATEGORIES;
+
+        $catMax = $summary['by_category']->max(fn ($r) => (float) $r->total) ?: 1;
 
         return Inertia::render('Reports/ExpenseReport', [
             'from'    => $from->format('Y-m-d'),
             'to'      => $to->format('Y-m-d'),
             'summary' => array_merge($summary, [
+                'total_amount_fmt' => number_format($summary['total_amount'], 2),
                 'by_category' => $summary['by_category']->map(fn ($r) => [
                     'category' => $r->category,
                     'total'    => number_format($r->total, 2),
+                    'raw'      => (float) $r->total,
+                    'pct'      => round($r->total / $catMax * 100),
                 ])->values(),
             ]),
+            'by_employee' => $byEmployee,
             'expenses' => $expenses->through(fn ($e) => [
                 'id'          => $e->id,
                 'user_name'   => $e->user?->name ?? '—',
                 'avatar_url'  => $e->user?->avatar_url ?? '',
+                'title'       => $e->title ?? $e->description ?? '—',
                 'category'    => $e->category,
                 'amount'      => number_format($e->amount, 2),
                 'expense_date'=> $e->expense_date->format('M j, Y'),
@@ -437,6 +536,7 @@ class ReportController extends Controller
                 'avg_minutes'    => $daysPresent ? (int) round($totalMins / $daysPresent) : 0,
                 'avg_clock_in'   => $avgIn  !== null ? sprintf('%02d:%02d', intdiv($avgIn, 60), $avgIn % 60) : '—',
                 'avg_clock_out'  => $avgOut !== null ? sprintf('%02d:%02d', intdiv($avgOut, 60), $avgOut % 60) : '—',
+                'progress_url'   => route('reports.employee-progress', $user->id),
             ];
         });
 
@@ -738,22 +838,20 @@ class ReportController extends Controller
         $from = Carbon::parse($request->input('from', $project->start_date?->format('Y-m-d') ?? now()->startOfMonth()->format('Y-m-d')));
         $to   = Carbon::parse($request->input('to',   now()->format('Y-m-d')));
 
-        // All tasks for this project (non-archived, non-deleted)
-        $tasks = Task::with(['assignees', 'timeEntries' => fn ($q) => $q->whereNotNull('stopped_at')
+        $project->load(['team', 'owner', 'members']);
+
+        // All tasks for this project
+        $tasks = Task::with(['assignees', 'subtasks', 'timeEntries' => fn ($q) => $q->whereNotNull('stopped_at')
                 ->whereBetween('started_at', [$from->copy()->startOfDay(), $to->copy()->endOfDay()])
             ])
             ->where('project_id', $project->id)
             ->whereNull('parent_id')
             ->get();
 
-        // Hours per task
         $taskRows = $tasks->map(function ($task) {
             $taskHours = round($task->timeEntries->sum('duration_seconds') / 3600, 2);
-
-            // Hours per assignee for this task
-            $byMember = $task->timeEntries
-                ->groupBy('user_id')
-                ->map(fn ($entries) => round($entries->sum('duration_seconds') / 3600, 2));
+            $byMember  = $task->timeEntries->groupBy('user_id')
+                ->map(fn ($e) => round($e->sum('duration_seconds') / 3600, 2));
 
             return [
                 'id'              => $task->id,
@@ -761,20 +859,24 @@ class ReportController extends Controller
                 'ticket_number'   => $task->ticket_number,
                 'status'          => $task->status,
                 'priority'        => $task->priority,
+                'type'            => $task->type ?? 'task',
                 'estimated_hours' => $task->estimated_hours ? round($task->estimated_hours, 1) : null,
                 'hours_logged'    => $taskHours,
                 'burn_pct'        => $task->estimated_hours > 0 ? min(200, round($taskHours / $task->estimated_hours * 100)) : null,
+                'due_date'        => $task->due_date?->format('M j, Y'),
+                'is_overdue'      => $task->due_date && $task->due_date->isPast() && $task->status !== 'done',
+                'subtask_count'   => $task->subtasks->count(),
                 'assignees'       => $task->assignees->map(fn ($u) => [
-                    'id'         => $u->id,
-                    'name'       => $u->name,
-                    'avatar_url' => $u->avatar_url,
-                    'hours'      => $byMember[$u->id] ?? 0,
+                    'id'          => $u->id,
+                    'name'        => $u->name,
+                    'avatar_url'  => $u->avatar_url,
+                    'hours'       => $byMember[$u->id] ?? 0,
+                    'progress_url'=> route('reports.employee-progress', $u),
                 ])->values(),
                 'show_url'        => route('projects.tasks.show', $task),
             ];
         })->sortByDesc('hours_logged')->values();
 
-        // All time entries for the project in range
         $allEntries = TimeEntry::with('user')
             ->where('project_id', $project->id)
             ->whereNotNull('stopped_at')
@@ -785,22 +887,20 @@ class ReportController extends Controller
         $estimatedTotal = round($tasks->whereNotNull('estimated_hours')->sum('estimated_hours'), 1);
         $burnRate       = $estimatedTotal > 0 ? min(200, round($totalHours / $estimatedTotal * 100)) : null;
 
-        // Hours by day
         $hoursByDay = $allEntries
             ->groupBy(fn ($e) => $e->started_at->format('Y-m-d'))
             ->map(fn ($day) => round($day->sum('duration_seconds') / 3600, 2))
             ->sortKeys();
 
-        // Hours by member
-        $byMember = $allEntries
-            ->groupBy('user_id')
+        $byMember = $allEntries->groupBy('user_id')
             ->map(fn ($entries) => [
-                'name'       => $entries->first()->user?->name ?? 'Unknown',
-                'avatar_url' => $entries->first()->user?->avatar_url ?? '',
-                'hours'      => round($entries->sum('duration_seconds') / 3600, 2),
+                'user_id'      => $entries->first()->user_id,
+                'name'         => $entries->first()->user?->name ?? 'Unknown',
+                'avatar_url'   => $entries->first()->user?->avatar_url ?? '',
+                'hours'        => round($entries->sum('duration_seconds') / 3600, 2),
+                'progress_url' => route('reports.employee-progress', $entries->first()->user_id),
             ])
-            ->sortByDesc('hours')
-            ->values();
+            ->sortByDesc('hours')->values();
 
         $statusCounts = [
             'todo'        => $tasks->where('status', 'todo')->count(),
@@ -808,35 +908,68 @@ class ReportController extends Controller
             'done'        => $tasks->where('status', 'done')->count(),
         ];
 
+        $priorityCounts = [
+            'critical' => $tasks->where('priority', 'critical')->count(),
+            'high'     => $tasks->where('priority', 'high')->count(),
+            'medium'   => $tasks->where('priority', 'medium')->count(),
+            'low'      => $tasks->where('priority', 'low')->count(),
+        ];
+
+        $overdueTasks = $tasks->filter(fn ($t) => $t->due_date && $t->due_date->isPast() && $t->status !== 'done')->count();
+
+        // Budget usage: estimated cost from hours (no billing rate, so just hours vs budget for reference)
+        $budgetUsed    = $project->budget ? min((float)$project->budget, round($totalHours * 50, 2)) : null;
+        $budgetRemain  = $project->budget ? max(0, (float)$project->budget - ($budgetUsed ?? 0)) : null;
+
         return Inertia::render('Reports/ProjectProgress', [
-            'project'    => [
-                'id'          => $project->id,
-                'name'        => $project->name,
-                'color'       => $project->color ?? '#6366f1',
-                'status'      => $project->status,
-                'start_date'  => $project->start_date?->format('M j, Y'),
-                'due_date'    => $project->due_date?->format('M j, Y'),
-                'budget'      => $project->budget,
-                'show_url'    => route('projects.show', $project),
+            'project' => [
+                'id'           => $project->id,
+                'name'         => $project->name,
+                'description'  => $project->description,
+                'color'        => $project->color ?? '#6366f1',
+                'status'       => $project->status,
+                'priority'     => $project->priority,
+                'start_date'   => $project->start_date?->format('M j, Y'),
+                'due_date'     => $project->due_date?->format('M j, Y'),
+                'is_overdue'   => $project->due_date && $project->due_date->isPast() && $project->status !== 'completed',
+                'days_until_due' => $project->due_date ? now()->diffInDays($project->due_date, false) : null,
+                'budget'       => $project->budget ? number_format($project->budget, 2) : null,
+                'budget_used'  => $budgetUsed ? number_format($budgetUsed, 2) : null,
+                'budget_remain'=> $budgetRemain ? number_format($budgetRemain, 2) : null,
+                'team_name'    => $project->team?->name,
+                'owner_name'   => $project->owner?->name,
+                'owner_avatar' => $project->owner?->avatar_url,
+                'members'      => $project->members->map(fn ($u) => [
+                    'id'          => $u->id,
+                    'name'        => $u->name,
+                    'avatar_url'  => $u->avatar_url,
+                    'role'        => $u->pivot->role ?? 'member',
+                    'progress_url'=> route('reports.employee-progress', $u),
+                ])->values(),
+                'show_url'     => route('projects.show', $project),
             ],
-            'from'       => $from->format('Y-m-d'),
-            'to'         => $to->format('Y-m-d'),
-            'summary'    => [
-                'total_hours'      => $totalHours,
-                'estimated_hours'  => $estimatedTotal,
-                'burn_rate'        => $burnRate,
-                'tasks_total'      => $tasks->count(),
-                'tasks_done'       => $statusCounts['done'],
-                'tasks_in_progress'=> $statusCounts['in_progress'],
-                'tasks_todo'       => $statusCounts['todo'],
-                'completion_pct'   => $tasks->count() > 0 ? round($statusCounts['done'] / $tasks->count() * 100) : 0,
+            'from'    => $from->format('Y-m-d'),
+            'to'      => $to->format('Y-m-d'),
+            'summary' => [
+                'total_hours'       => $totalHours,
+                'estimated_hours'   => $estimatedTotal,
+                'burn_rate'         => $burnRate,
+                'tasks_total'       => $tasks->count(),
+                'tasks_done'        => $statusCounts['done'],
+                'tasks_in_progress' => $statusCounts['in_progress'],
+                'tasks_todo'        => $statusCounts['todo'],
+                'overdue_tasks'     => $overdueTasks,
+                'completion_pct'    => $tasks->count() > 0 ? round($statusCounts['done'] / $tasks->count() * 100) : 0,
+                'subtasks_total'    => $tasks->sum(fn ($t) => $t->subtasks->count()),
+                'members_active'    => $byMember->count(),
+                'priority_counts'   => $priorityCounts,
             ],
             'tasks'        => $taskRows,
             'hours_by_day' => $hoursByDay,
             'by_member'    => $byMember,
             'projects'     => Project::orderBy('name')->get()->map(fn ($p) => [
-                'id'   => $p->id,
-                'name' => $p->name,
+                'id'       => $p->id,
+                'name'     => $p->name,
                 'show_url' => route('reports.project-progress', $p),
             ])->values(),
         ]);
