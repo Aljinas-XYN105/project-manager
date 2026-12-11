@@ -510,8 +510,9 @@ class ReportController extends Controller
     {
         $from = Carbon::parse($request->input('from', now()->startOfMonth()->format('Y-m-d')));
         $to   = Carbon::parse($request->input('to',   now()->format('Y-m-d')));
+        $tz   = $user->timezone ?: config('app.timezone');
 
-        // Time entries in range
+        // ── Time entries ──────────────────────────────────────────────────────
         $entries = TimeEntry::with(['task.project'])
             ->where('user_id', $user->id)
             ->whereNotNull('stopped_at')
@@ -519,81 +520,210 @@ class ReportController extends Controller
             ->orderBy('started_at')
             ->get();
 
-        // Summary
-        $totalSeconds = $entries->sum('duration_seconds');
-        $totalHours   = round($totalSeconds / 3600, 1);
-        $days         = $from->diffInDays($to) + 1;
+        $totalHours = round($entries->sum('duration_seconds') / 3600, 1);
+        $days       = $from->diffInDays($to) + 1;
 
-        // Hours by day (chart data)
         $hoursByDay = $entries
             ->groupBy(fn ($e) => $e->started_at->format('Y-m-d'))
             ->map(fn ($day) => round($day->sum('duration_seconds') / 3600, 2))
             ->sortKeys();
 
-        // Tasks worked on (grouped by task)
-        $byTask = $entries
+        // ── Tasks from time entries ───────────────────────────────────────────
+        $mergedTasks = $entries
             ->filter(fn ($e) => $e->task_id)
             ->groupBy('task_id')
             ->map(function ($taskEntries) {
                 $task = $taskEntries->first()->task;
                 return [
-                    'task_id'         => $task->id,
-                    'title'           => $task->title,
-                    'ticket_number'   => $task->ticket_number,
-                    'project_name'    => $task->project?->name ?? '—',
-                    'project_color'   => $task->project?->color ?? '#6366f1',
-                    'status'          => $task->status,
-                    'estimated_hours' => $task->estimated_hours ? round($task->estimated_hours, 1) : null,
-                    'hours_logged'    => round($taskEntries->sum('duration_seconds') / 3600, 2),
-                    'entry_count'     => $taskEntries->count(),
-                    'show_url'        => route('projects.tasks.show', $task),
+                    'task_id'          => $task->id,
+                    'title'            => $task->title,
+                    'ticket_number'    => $task->ticket_number,
+                    'project_name'     => $task->project?->name ?? '—',
+                    'project_color'    => $task->project?->color ?? '#6366f1',
+                    'status'           => $task->status,
+                    'estimated_hours'  => $task->estimated_hours ? round($task->estimated_hours, 1) : null,
+                    'time_entry_hours' => round($taskEntries->sum('duration_seconds') / 3600, 2),
+                    'report_hours'     => 0.0,
+                    'hours_logged'     => round($taskEntries->sum('duration_seconds') / 3600, 2),
+                    'entry_count'      => $taskEntries->count(),
+                    'show_url'         => route('projects.tasks.show', $task),
+                    'source'           => 'time_entries',
                 ];
-            })
-            ->sortByDesc('hours_logged')
-            ->values();
+            });
 
-        // Manual (no task) entries
-        $manualHours = round($entries->whereNull('task_id')->sum('duration_seconds') / 3600, 2);
+        // ── Tasks from daily reports (merge in) ───────────────────────────────
+        $reportTaskRows = \App\Models\DailyReportTask::with(['task.project'])
+            ->whereHas('dailyReport', fn ($q) => $q->where('user_id', $user->id)->whereBetween('report_date', [$from, $to]))
+            ->whereNotNull('task_id')
+            ->get();
 
-        // Daily reports in range
-        $dailyReports = DailyReport::with('reportTasks')
+        foreach ($reportTaskRows->groupBy('task_id') as $taskId => $items) {
+            $reportHours = round($items->sum('hours_spent'), 2);
+            if (isset($mergedTasks[$taskId])) {
+                $mergedTasks[$taskId]['report_hours']  = $reportHours;
+                $mergedTasks[$taskId]['hours_logged'] += $reportHours;
+                $mergedTasks[$taskId]['source']        = 'both';
+            } else {
+                $task = $items->first()->task;
+                if (!$task) continue;
+                $mergedTasks[$taskId] = [
+                    'task_id'          => $task->id,
+                    'title'            => $task->title,
+                    'ticket_number'    => $task->ticket_number,
+                    'project_name'     => $task->project?->name ?? '—',
+                    'project_color'    => $task->project?->color ?? '#6366f1',
+                    'status'           => $task->status,
+                    'estimated_hours'  => $task->estimated_hours ? round($task->estimated_hours, 1) : null,
+                    'time_entry_hours' => 0.0,
+                    'report_hours'     => $reportHours,
+                    'hours_logged'     => $reportHours,
+                    'entry_count'      => $items->count(),
+                    'show_url'         => route('projects.tasks.show', $task),
+                    'source'           => 'daily_reports',
+                ];
+            }
+        }
+
+        // Free-text report tasks (no linked task)
+        $freeTextTasks = \App\Models\DailyReportTask::with('dailyReport')
+            ->whereHas('dailyReport', fn ($q) => $q->where('user_id', $user->id)->whereBetween('report_date', [$from, $to]))
+            ->whereNull('task_id')
+            ->whereNotNull('task_description')
+            ->get()
+            ->map(fn ($rt) => [
+                'task_id'          => null,
+                'title'            => $rt->task_description,
+                'ticket_number'    => null,
+                'project_name'     => '—',
+                'project_color'    => '#94a3b8',
+                'status'           => null,
+                'estimated_hours'  => null,
+                'time_entry_hours' => 0.0,
+                'report_hours'     => $rt->hours_spent ?? 0,
+                'hours_logged'     => $rt->hours_spent ?? 0,
+                'entry_count'      => 1,
+                'show_url'         => null,
+                'source'           => 'daily_reports',
+                'report_date'      => $rt->dailyReport?->report_date->format('M j'),
+            ]);
+
+        $allTasks = $mergedTasks->sortByDesc('hours_logged')->values()->merge($freeTextTasks);
+
+        // ── Daily reports ─────────────────────────────────────────────────────
+        $dailyReports = DailyReport::with('reportTasks.task.project')
             ->where('user_id', $user->id)
             ->whereBetween('report_date', [$from, $to])
             ->orderByDesc('report_date')
             ->get()
             ->map(fn ($r) => [
-                'id'         => $r->id,
-                'date'       => $r->report_date->format('D, M j'),
-                'total_hours'=> $r->total_hours,
-                'task_count' => $r->reportTasks->count(),
-                'summary'    => $r->summary,
-                'show_url'   => route('daily-reports.show', $r),
+                'id'          => $r->id,
+                'date'        => $r->report_date->format('D, M j'),
+                'total_hours' => $r->total_hours,
+                'task_count'  => $r->reportTasks->count(),
+                'summary'     => $r->summary,
+                'blockers'    => $r->blockers,
+                'show_url'    => route('daily-reports.show', $r),
+                'tasks'       => $r->reportTasks->map(fn ($rt) => [
+                    'title'      => $rt->task?->title ?? $rt->task_description,
+                    'hours'      => $rt->hours_spent,
+                    'status'     => $rt->status_update,
+                    'is_blocked' => $rt->is_blocked,
+                ])->values(),
             ]);
 
+        // ── Leave requests ────────────────────────────────────────────────────
+        $leaves = LeaveRequest::with(['type', 'reviewer'])
+            ->where('user_id', $user->id)
+            ->where(fn ($q) => $q->whereBetween('start_date', [$from, $to])->orWhereBetween('end_date', [$from, $to]))
+            ->orderByDesc('start_date')
+            ->get()
+            ->map(fn ($l) => [
+                'id'         => $l->id,
+                'type'       => $l->type?->name ?? '—',
+                'type_color' => $l->type?->color ?? 'slate',
+                'start_date' => $l->start_date->format('M j, Y'),
+                'end_date'   => $l->end_date->format('M j, Y'),
+                'days'       => $l->days,
+                'reason'     => $l->reason,
+                'status'     => $l->status,
+                'reviewer'   => $l->reviewer?->name,
+            ]);
+
+        // ── Expenses ──────────────────────────────────────────────────────────
+        $expenses = Expense::with('reviewer')
+            ->where('user_id', $user->id)
+            ->whereBetween('expense_date', [$from, $to])
+            ->orderByDesc('expense_date')
+            ->get()
+            ->map(fn ($e) => [
+                'id'           => $e->id,
+                'title'        => $e->title ?? $e->description,
+                'category'     => $e->category,
+                'amount'       => number_format($e->amount, 2),
+                'amount_raw'   => (float) $e->amount,
+                'expense_date' => $e->expense_date->format('M j, Y'),
+                'description'  => $e->description,
+                'status'       => $e->status,
+                'reviewer'     => $e->reviewer?->name,
+            ]);
+
+        // ── Attendance ────────────────────────────────────────────────────────
+        $attendanceRecords = Attendance::where('user_id', $user->id)
+            ->whereBetween('work_date', [$from->toDateString(), $to->toDateString()])
+            ->orderByDesc('work_date')
+            ->get()
+            ->map(fn ($a) => [
+                'date'      => $a->work_date->format('D, M j'),
+                'clock_in'  => $a->clock_in_at->setTimezone($tz)->format('H:i'),
+                'clock_out' => $a->clock_out_at?->setTimezone($tz)->format('H:i') ?? '—',
+                'duration'  => $a->duration_formatted,
+                'hours'     => round($a->duration_minutes / 60, 1),
+                'source'    => $a->source,
+            ]);
+
+        $workingDays   = $this->workingDaysBetween($from, $to);
+        $daysPresent   = $attendanceRecords->count();
+        $attendancePct = $workingDays > 0 ? round($daysPresent / $workingDays * 100) : 0;
+
+        $approvedLeavedays   = $leaves->where('status', 'approved')->sum('days');
+        $approvedExpenseTotal = $expenses->where('status', 'approved')->sum('amount_raw');
+
         return Inertia::render('Reports/EmployeeProgress', [
-            'employee'    => [
-                'id'        => $user->id,
-                'name'      => $user->name,
-                'avatar_url'=> $user->avatar_url,
-                'job_title' => $user->job_title ?? $user->department,
-                'email'     => $user->email,
+            'employee' => [
+                'id'         => $user->id,
+                'name'       => $user->name,
+                'avatar_url' => $user->avatar_url,
+                'job_title'  => $user->job_title ?? $user->department,
+                'email'      => $user->email,
+                'department' => $user->department,
             ],
-            'from'        => $from->format('Y-m-d'),
-            'to'          => $to->format('Y-m-d'),
-            'summary'     => [
-                'total_hours'   => $totalHours,
-                'task_count'    => $byTask->count(),
-                'avg_per_day'   => $days > 0 ? round($totalHours / $days, 1) : 0,
-                'reports_count' => $dailyReports->count(),
-                'manual_hours'  => $manualHours,
+            'from'    => $from->format('Y-m-d'),
+            'to'      => $to->format('Y-m-d'),
+            'summary' => [
+                'total_hours'          => $totalHours,
+                'task_count'           => $allTasks->whereNotNull('task_id')->count(),
+                'avg_per_day'          => $days > 0 ? round($totalHours / $days, 1) : 0,
+                'reports_count'        => $dailyReports->count(),
+                'manual_hours'         => round($entries->whereNull('task_id')->sum('duration_seconds') / 3600, 2),
+                'days_present'         => $daysPresent,
+                'working_days'         => $workingDays,
+                'attendance_pct'       => $attendancePct,
+                'attendance_hours'     => round($attendanceRecords->sum('hours'), 1),
+                'leave_days_approved'  => $approvedLeavedays,
+                'leave_pending'        => $leaves->where('status', 'pending')->count(),
+                'expense_total'        => number_format($approvedExpenseTotal, 2),
+                'expense_pending'      => $expenses->where('status', 'pending')->count(),
             ],
             'hours_by_day'  => $hoursByDay,
-            'tasks'         => $byTask,
+            'tasks'         => $allTasks,
             'daily_reports' => $dailyReports,
+            'leaves'        => $leaves->values(),
+            'expenses'      => $expenses->values(),
+            'attendance'    => $attendanceRecords->values(),
             'users'         => User::where('is_active', true)->orderBy('name')
                 ->get()->map(fn ($u) => [
-                    'id'   => $u->id,
-                    'name' => $u->name,
+                    'id'       => $u->id,
+                    'name'     => $u->name,
                     'show_url' => route('reports.employee-progress', $u),
                 ])->values(),
         ]);
