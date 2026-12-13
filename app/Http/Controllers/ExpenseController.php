@@ -55,6 +55,7 @@ class ExpenseController extends Controller
                     'name' => $e->receipt_name ?? 'Receipt',
                 ]))->values(),
                 'cancel_url'  => $e->status === 'pending' ? route('expenses.cancel', $e) : null,
+                'edit_url'    => $e->status === 'pending' ? route('expenses.edit', $e) : null,
             ]),
             'pending_review'=> $pendingReview,
             'summary'       => $summary,
@@ -99,6 +100,70 @@ class ExpenseController extends Controller
         ]);
 
         return redirect()->route('expenses.index')->with('success', 'Expense submitted for approval.');
+    }
+
+    public function edit(Request $request, Expense $expense)
+    {
+        abort_unless($expense->user_id === $request->user()->id, 403);
+        abort_unless($expense->status === 'pending', 422);
+
+        return Inertia::render('Expenses/Edit', [
+            'expense'    => [
+                'id'           => $expense->id,
+                'title'        => $expense->title,
+                'amount'       => $expense->amount,
+                'currency'     => $expense->currency,
+                'category'     => $expense->category,
+                'expense_date' => $expense->expense_date->format('Y-m-d'),
+                'description'  => $expense->description,
+                'receipts'     => collect($expense->receipts ?? [])->keys()->map(fn ($i) => [
+                    'url'  => route('expenses.receipt', [$expense, $i]),
+                    'name' => ($expense->receipts[$i]['name'] ?? 'Receipt '.($i+1)),
+                ])->values(),
+                'update_url'   => route('expenses.update', $expense),
+                'index_url'    => route('expenses.index'),
+            ],
+            'categories' => Expense::CATEGORIES,
+        ]);
+    }
+
+    public function update(Request $request, Expense $expense)
+    {
+        abort_unless($expense->user_id === $request->user()->id, 403);
+        abort_unless($expense->status === 'pending', 422);
+
+        $data = $request->validate([
+            'title'        => ['required', 'string', 'max:255'],
+            'amount'       => ['required', 'numeric', 'min:0.01', 'max:999999.99'],
+            'currency'     => ['nullable', 'string', 'size:3'],
+            'category'     => ['required', 'string', 'in:'.implode(',', Expense::CATEGORIES)],
+            'expense_date' => ['required', 'date', 'before_or_equal:today'],
+            'description'  => ['nullable', 'string', 'max:1000'],
+            'receipts'     => ['nullable', 'array', 'max:10'],
+            'receipts.*'   => ['file', 'mimes:jpg,jpeg,png,pdf,webp', 'max:5120'],
+        ]);
+
+        $newReceipts = $expense->receipts ?? [];
+        foreach ($request->file('receipts', []) as $file) {
+            $newReceipts[] = [
+                'path' => $file->store('expenses/receipts', 'private'),
+                'name' => $file->getClientOriginalName(),
+                'size' => $file->getSize(),
+                'mime' => $file->getMimeType(),
+            ];
+        }
+
+        $expense->update([
+            'title'        => $data['title'],
+            'amount'       => $data['amount'],
+            'currency'     => $data['currency'] ?? $expense->currency,
+            'category'     => $data['category'],
+            'expense_date' => $data['expense_date'],
+            'description'  => $data['description'] ?? null,
+            'receipts'     => $newReceipts ?: null,
+        ]);
+
+        return redirect()->route('expenses.index')->with('success', 'Expense updated.');
     }
 
     public function cancel(Request $request, Expense $expense)

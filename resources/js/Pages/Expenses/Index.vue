@@ -197,7 +197,9 @@ async function cancelExpense(url) {
                             {{ e.status_label }}
                         </span>
 
-                        <!-- Cancel -->
+                        <!-- Edit / Cancel -->
+                        <a v-if="e.edit_url" :href="e.edit_url"
+                           class="btn-ghost btn-sm text-violet-500 flex-shrink-0">Edit</a>
                         <button v-if="e.cancel_url" @click="cancelExpense(e.cancel_url)"
                                 class="btn-ghost btn-sm text-rose-500 flex-shrink-0">Cancel</button>
                     </div>

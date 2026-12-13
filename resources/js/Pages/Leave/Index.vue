@@ -129,6 +129,7 @@ const statusLabel = { pending: 'Pending', approved: 'Approved', rejected: 'Rejec
                           :class="statusClass[r.status]">
                         {{ statusLabel[r.status] }}
                     </span>
+                    <a v-if="r.edit_url" :href="r.edit_url" class="btn-ghost btn-sm text-violet-500">Edit</a>
                     <template v-if="r.can_cancel">
                         <div v-if="cancelConfirmId === r.id" class="flex items-center gap-2">
                             <span class="text-xs text-slate-500">Cancel this leave?</span>

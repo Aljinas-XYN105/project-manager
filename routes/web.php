@@ -27,6 +27,7 @@ use App\Http\Controllers\ExpenseController;
 use App\Http\Controllers\LeaveController;
 use App\Http\Controllers\MyTasksController;
 use App\Http\Controllers\PeopleController;
+use App\Http\Controllers\LabelController;
 use App\Http\Controllers\SearchController;
 use App\Http\Controllers\UserController;
 use Illuminate\Support\Facades\Route;
@@ -89,6 +90,11 @@ Route::middleware(['auth', 'verified'])->group(function () {
     Route::delete('attachments/{attachment}', [AttachmentController::class, 'destroy'])->name('attachments.destroy');
 
     // Columns
+    // Project Labels
+    Route::post('projects/{project}/labels', [LabelController::class, 'store'])->name('labels.store');
+    Route::patch('labels/{label}', [LabelController::class, 'update'])->name('labels.update');
+    Route::delete('labels/{label}', [LabelController::class, 'destroy'])->name('labels.destroy');
+
     Route::post('projects/{project}/columns', [ColumnController::class, 'store'])->name('columns.store');
     Route::patch('columns/{column}', [ColumnController::class, 'update'])->name('columns.update');
     Route::delete('columns/{column}', [ColumnController::class, 'destroy'])->name('columns.destroy');
@@ -202,6 +208,8 @@ Route::middleware(['auth', 'verified'])->group(function () {
     Route::post('leave', [LeaveController::class, 'store'])->name('leave.store');
     Route::get('leave/calendar', [LeaveController::class, 'calendar'])->name('leave.calendar');
     Route::get('leave/approvals', [LeaveController::class, 'approvals'])->name('leave.approvals');
+    Route::get('leave/{leave}/edit', [LeaveController::class, 'editLeave'])->name('leave.edit');
+    Route::put('leave/{leave}', [LeaveController::class, 'updateLeave'])->name('leave.update');
     Route::patch('leave/{leave}/cancel', [LeaveController::class, 'cancel'])->name('leave.cancel');
     Route::patch('leave/{leave}/review', [LeaveController::class, 'review'])->name('leave.review');
 
@@ -209,6 +217,8 @@ Route::middleware(['auth', 'verified'])->group(function () {
     Route::get('expenses', [ExpenseController::class, 'index'])->name('expenses.index');
     Route::post('expenses', [ExpenseController::class, 'store'])->name('expenses.store');
     Route::get('expenses/approvals', [ExpenseController::class, 'approvals'])->name('expenses.approvals');
+    Route::get('expenses/{expense}/edit', [ExpenseController::class, 'edit'])->name('expenses.edit');
+    Route::put('expenses/{expense}', [ExpenseController::class, 'update'])->name('expenses.update');
     Route::patch('expenses/{expense}/cancel', [ExpenseController::class, 'cancel'])->name('expenses.cancel');
     Route::patch('expenses/{expense}/review', [ExpenseController::class, 'review'])->name('expenses.review');
     Route::get('expenses/{expense}/receipt/{index?}', [ExpenseController::class, 'receipt'])->name('expenses.receipt');

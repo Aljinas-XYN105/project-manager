@@ -92,6 +92,44 @@ const newColName   = ref('')
 const newColColor  = ref('#7c3aed')
 const newColWip    = ref('')
 
+// Label management
+const boardLabels  = ref(props.labels.map(l => ({ ...l })))
+const newLabelName = ref('')
+const newLabelColor= ref('#7c3aed')
+
+const csrfToken = () => document.querySelector('meta[name=csrf-token]').content
+
+async function addLabel() {
+    if (!newLabelName.value.trim()) return
+    const r = await fetch('/projects/' + props.project.id + '/labels', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json', 'X-CSRF-TOKEN': csrfToken(), Accept: 'application/json' },
+        body: JSON.stringify({ name: newLabelName.value, color: newLabelColor.value }),
+    })
+    if (r.ok) {
+        const d = await r.json()
+        boardLabels.value.push(d.label)
+        newLabelName.value = ''; newLabelColor.value = '#7c3aed'
+    }
+}
+
+async function updateLabel(lbl) {
+    await fetch('/labels/' + lbl.id, {
+        method: 'PATCH',
+        headers: { 'Content-Type': 'application/json', 'X-CSRF-TOKEN': csrfToken(), Accept: 'application/json' },
+        body: JSON.stringify({ name: lbl.name, color: lbl.color }),
+    })
+}
+
+async function deleteLabel(lbl) {
+    if (!await confirm('Delete label "' + lbl.name + '"? It will be removed from all tasks.', { confirmLabel: 'Delete', danger: true })) return
+    const r = await fetch('/labels/' + lbl.id, {
+        method: 'DELETE',
+        headers: { 'X-CSRF-TOKEN': csrfToken() },
+    })
+    if (r.ok) boardLabels.value = boardLabels.value.filter(l => l.id !== lbl.id)
+}
+
 async function addColumn() {
     if (!newColName.value.trim()) return
     const r = await fetch('/projects/' + props.project.id + '/columns', {
@@ -357,7 +395,25 @@ function memberName(id) { return props.members.find(m => m.id === id)?.name ?? '
                         <button @click="settingsOpen = false" class="btn-icon btn-ghost p-1.5"><i class="bi bi-x-lg text-sm"></i></button>
                     </div>
                     <div class="overflow-y-auto p-5 space-y-2.5 flex-1">
-                        <p class="text-xs font-bold uppercase tracking-widest text-slate-400 mb-3">Columns</p>
+                        <!-- Labels Section -->
+                        <p class="text-xs font-bold uppercase tracking-widest text-slate-400 mb-3">Labels</p>
+                        <div v-for="lbl in boardLabels" :key="lbl.id" class="flex items-center gap-2 p-3 bg-slate-50 dark:bg-slate-800/60 rounded-xl">
+                            <input v-model="lbl.color" type="color" class="w-8 h-8 rounded-lg cursor-pointer border-0 p-0.5" title="Label color">
+                            <input v-model="lbl.name" class="form-input flex-1 text-sm py-1.5" placeholder="Label name">
+                            <span class="inline-flex items-center px-2 py-0.5 rounded-full text-[11px] font-semibold text-white" :style="{ backgroundColor: lbl.color }">{{ lbl.name }}</span>
+                            <button @click="updateLabel(lbl)" class="btn-secondary btn-sm px-2.5 py-1.5" title="Save"><i class="bi bi-check-lg text-emerald-600"></i></button>
+                            <button @click="deleteLabel(lbl)" class="btn-ghost btn-sm px-2 py-1.5 text-rose-400" title="Delete"><i class="bi bi-trash text-sm"></i></button>
+                        </div>
+                        <div class="border-b border-slate-200 dark:border-slate-800 pb-4">
+                            <p class="text-xs font-semibold text-slate-500 mb-2.5">Add New Label</p>
+                            <div class="flex items-center gap-2">
+                                <input v-model="newLabelColor" type="color" class="w-8 h-8 rounded-lg cursor-pointer border-0 p-0.5">
+                                <input v-model="newLabelName" class="form-input flex-1 text-sm py-1.5" placeholder="Label name" @keydown.enter="addLabel">
+                                <button @click="addLabel" class="btn-primary btn-sm px-2.5 py-1.5"><i class="bi bi-plus-lg"></i></button>
+                            </div>
+                        </div>
+
+                        <p class="text-xs font-bold uppercase tracking-widest text-slate-400 mb-3 mt-2">Columns</p>
                         <div v-for="col in boardCols" :key="col.id" class="flex items-center gap-2 p-3 bg-slate-50 dark:bg-slate-800/60 rounded-xl">
                             <input v-model="col.color" type="color" class="w-8 h-8 rounded-lg cursor-pointer border-0 p-0.5">
                             <input v-model="col.name" class="form-input flex-1 text-sm py-1.5" placeholder="Column name">

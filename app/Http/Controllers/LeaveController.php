@@ -61,6 +61,7 @@ class LeaveController extends Controller
                 'review_note' => $r->review_note,
                 'can_cancel'  => $r->status === 'pending' || ($r->status === 'approved' && ($r->start_date->isFuture() || $r->start_date->isToday())),
                 'cancel_url'  => route('leave.cancel', $r),
+                'edit_url'    => $r->status === 'pending' ? route('leave.edit', $r) : null,
             ]),
             'holidays'      => Holiday::upcoming()->limit(6)->get()->map(fn ($h) => [
                 'name'       => $h->name,
@@ -128,6 +129,79 @@ class LeaveController extends Controller
         }
 
         return redirect()->route('leave.index')->with('success', "Leave request for {$days} day(s) sent for approval.");
+    }
+
+    public function editLeave(Request $request, LeaveRequest $leave)
+    {
+        abort_unless($leave->user_id === $request->user()->id, 403);
+        abort_unless($leave->status === 'pending', 422);
+
+        $types = LeaveType::active()->orderBy('name')->get();
+
+        return Inertia::render('Leave/Edit', [
+            'leave' => [
+                'id'            => $leave->id,
+                'leave_type_id' => $leave->leave_type_id,
+                'start_date'    => $leave->start_date->format('Y-m-d'),
+                'end_date'      => $leave->end_date->format('Y-m-d'),
+                'is_half_day'   => $leave->is_half_day,
+                'reason'        => $leave->reason,
+                'update_url'    => route('leave.update', $leave),
+                'index_url'     => route('leave.index'),
+            ],
+            'types' => $types->map(fn ($t) => ['id' => $t->id, 'name' => $t->name]),
+        ]);
+    }
+
+    public function updateLeave(Request $request, LeaveRequest $leave)
+    {
+        abort_unless($leave->user_id === $request->user()->id, 403);
+        abort_unless($leave->status === 'pending', 422);
+
+        $user = $request->user();
+        $data = $request->validate([
+            'leave_type_id' => ['required', 'exists:leave_types,id'],
+            'start_date'    => ['required', 'date'],
+            'end_date'      => ['required', 'date', 'after_or_equal:start_date'],
+            'is_half_day'   => ['nullable', 'boolean'],
+            'reason'        => ['nullable', 'string', 'max:1000'],
+        ]);
+
+        $type  = LeaveType::active()->findOrFail($data['leave_type_id']);
+        $start = Carbon::parse($data['start_date'])->startOfDay();
+        $end   = Carbon::parse($data['end_date'])->startOfDay();
+        $half  = $request->boolean('is_half_day') && $start->equalTo($end);
+        $days  = LeaveRequest::countWorkingDays($start, $end, $half);
+
+        if ($days <= 0) {
+            throw ValidationException::withMessages(['start_date' => 'The selected dates are all weekends or company holidays.']);
+        }
+
+        $clash = $user->leaveRequests()->active()->where('id', '!=', $leave->id)
+            ->overlapping($start->toDateString(), $end->toDateString())->with('type')->first();
+        if ($clash) {
+            throw ValidationException::withMessages(['start_date' => "This overlaps your {$clash->status} {$clash->type->name} ({$clash->date_range})."]);
+        }
+
+        if (! $type->is_unlimited) {
+            $used = collect($user->leaveUsage($start->year))->get($type->id, ['approved' => 0, 'pending' => 0]);
+            $usedDays = ($used['approved'] ?? 0) + ($used['pending'] ?? 0) - $leave->days;
+            $left = $type->days_per_year - $usedDays;
+            if ($days > $left) {
+                throw ValidationException::withMessages(['leave_type_id' => "Only {$left} day(s) of {$type->name} left in {$start->year} (requested {$days})."]);
+            }
+        }
+
+        $leave->update([
+            'leave_type_id' => $type->id,
+            'start_date'    => $start,
+            'end_date'      => $end,
+            'is_half_day'   => $half,
+            'days'          => $days,
+            'reason'        => $data['reason'] ?? null,
+        ]);
+
+        return redirect()->route('leave.index')->with('success', "Leave request updated for {$days} day(s).");
     }
 
     public function cancel(Request $request, LeaveRequest $leave)
