@@ -218,7 +218,7 @@ class AdminController extends Controller
 
         $totalHours     = round($timeEntries->sum('duration_seconds') / 3600, 1);
         $openTasks      = $user->assignedTasks()->with('project')->whereNotIn('status', ['done', 'cancelled'])->get();
-        $completedTasks = $user->assignedTasks()->with('project')->where('status', 'done')->where('updated_at', '>=', $since)->get();
+        $completedTasks = $user->assignedTasks()->with('project')->where('status', 'done')->where('tasks.updated_at', '>=', $since)->get();
         $dailyReports   = $user->dailyReports()->with('reportTasks.task')->where('report_date', '>=', $since->toDateString())->get();
 
         $dailyBreakdown = $timeEntries
