@@ -704,10 +704,10 @@
             </div>
             <h2 class="text-lg font-bold text-white mb-1">Still there?</h2>
             <p class="text-sm text-slate-400">
-              You've been inactive for a while. For your security, you'll be automatically logged out.
+              You've been inactive for a while. You'll be automatically clocked out.
             </p>
             <p class="text-xs mt-3 font-medium" style="color:#a5b4fc">
-              Auto-logout in <span class="font-mono">{{ fmtCountdown(idleCountdownSecs) }}</span>
+              Auto clock-out in <span class="font-mono">{{ fmtCountdown(idleCountdownSecs) }}</span>
             </p>
           </div>
           <div class="flex gap-3 px-6 pb-6">
@@ -719,7 +719,7 @@
             <button @click="idleLogout"
                     class="flex-1 py-2.5 rounded-xl text-sm font-semibold transition-colors"
                     style="background:#334155;color:#e2e8f0">
-              <i class="bi bi-box-arrow-right mr-1"></i> Log out
+              <i class="bi bi-clock mr-1"></i> Clock out
             </button>
           </div>
         </div>
@@ -1219,7 +1219,6 @@ async function idleLogout() {
   if (presenceClockedIn.value) {
     try { await window.axios.post('/attendance/clock-out'); } catch (_) {}
   }
-  router.post(route('logout'));
 }
 
 function checkIdle() {
