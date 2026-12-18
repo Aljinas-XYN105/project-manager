@@ -378,7 +378,7 @@
 
     /* ── TABS ────────────────────────────────────────────────── */
     .tab-bar {
-        @apply flex items-center gap-1 p-1 bg-slate-100 dark:bg-slate-800 rounded-xl;
+        @apply flex items-center gap-1 p-1 bg-slate-100 dark:bg-slate-800 rounded-xl max-w-full overflow-x-auto whitespace-nowrap;
     }
     .tab-item {
         @apply px-3 py-1.5 rounded-lg text-sm font-medium text-slate-500 dark:text-slate-400
@@ -496,6 +496,39 @@
 .animate-fade-in    { animation: fadeIn 0.2s ease-out both; }
 .animate-slide-in   { animation: slideInLeft 0.2s ease-out both; }
 .animate-pulse-dot  { animation: pulse-dot 1.4s ease-in-out infinite; }
+
+/* Header menus are wider than the space beside their buttons on phones. */
+@media (max-width: 639px) {
+    header .dropdown-menu {
+        position: fixed;
+        top: 3.5rem;
+        left: 0.5rem;
+        right: 0.5rem;
+        width: auto;
+        margin-top: 0;
+        max-height: calc(100dvh - 4.5rem);
+        overflow-y: auto;
+    }
+
+    /* The search box is only an icon's width on phones, so it takes over the header while in use. */
+    header .header-search:focus-within {
+        position: fixed;
+        top: 0.5rem;
+        left: 0.5rem;
+        right: 0.5rem;
+        max-width: none;
+        z-index: 60;
+    }
+
+    header .header-search:focus-within input {
+        background-color: rgb(255 255 255);
+        font-size: 16px;
+    }
+
+    .dark header .header-search:focus-within input {
+        background-color: rgb(30 41 59);
+    }
+}
 
 /* ── QUICK-ADD MODAL ─────────────────────────────────────────── */
 .quick-add-modal {

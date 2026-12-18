@@ -1,4 +1,5 @@
 <script setup>
+import { useFloating } from '@/Composables/useFloating'
 import { ref, computed, onMounted, onBeforeUnmount } from 'vue'
 
 const props = defineProps({
@@ -16,8 +17,8 @@ const props = defineProps({
 const emit = defineEmits(['update:modelValue'])
 
 const open      = ref(false)
-const alignRight = ref(false)
 const root      = ref(null)
+const { panel, style: panelStyle } = useFloating(open, root, 288)
 const viewYear  = ref(0)
 const viewMonth = ref(0)
 
@@ -31,14 +32,6 @@ initView()
 function toggleOpen() {
     if (props.disabled) return
     open.value = !open.value
-    if (open.value) {
-        setTimeout(() => {
-            if (root.value) {
-                const rect = root.value.getBoundingClientRect()
-                alignRight.value = (rect.left + 352) > window.innerWidth
-            }
-        }, 0)
-    }
 }
 
 function formatDisplay(iso) {
@@ -106,7 +99,7 @@ function clear() {
 }
 
 function handleOutsideClick(e) {
-    if (root.value && !root.value.contains(e.target)) open.value = false
+    if (root.value && !root.value.contains(e.target) && !panel.value?.contains(e.target)) open.value = false
 }
 
 onMounted(()       => document.addEventListener('mousedown', handleOutsideClick))
@@ -154,17 +147,17 @@ onBeforeUnmount(() => document.removeEventListener('mousedown', handleOutsideCli
         </button>
 
         <!-- Calendar dropdown -->
-        <Transition
+        <Teleport to="body">
+
+            <Transition
             enter-active-class="transition ease-out duration-100"
             enter-from-class="opacity-0 translate-y-1"
             enter-to-class="opacity-100 translate-y-0"
             leave-active-class="transition ease-in duration-75"
             leave-from-class="opacity-100 translate-y-0"
             leave-to-class="opacity-0 translate-y-1">
-            <div v-if="open"
-                 :class="alignRight ? 'right-0' : 'left-0'"
-                 style="min-width:22rem"
-                 class="absolute z-50 mt-1 bg-white dark:bg-slate-900 rounded-xl border border-slate-200 dark:border-slate-700 shadow-xl p-4">
+<div v-if="open" ref="panel" :style="panelStyle"
+                 class="bg-white dark:bg-slate-900 rounded-xl border border-slate-200 dark:border-slate-700 shadow-xl p-4">
 
                 <!-- Month / Year navigation -->
                 <div class="flex items-center justify-between mb-3">
@@ -198,7 +191,7 @@ onBeforeUnmount(() => document.removeEventListener('mousedown', handleOutsideCli
                                 'text-slate-300 dark:text-slate-600 cursor-not-allowed': isDisabled(day),
                                 'text-slate-700 dark:text-slate-300 hover:bg-slate-100 dark:hover:bg-slate-800': !isSelected(day) && !isToday(day) && !isDisabled(day),
                             }"
-                            class="text-sm h-10 w-full rounded-lg transition-colors">{{ day }}</button>
+                            class="text-sm h-9 sm:h-10 w-full rounded-lg transition-colors">{{ day }}</button>
                 </div>
 
                 <!-- Today / Clear -->
@@ -209,6 +202,7 @@ onBeforeUnmount(() => document.removeEventListener('mousedown', handleOutsideCli
                             class="text-xs text-slate-400 hover:text-slate-600">Clear</button>
                 </div>
             </div>
-        </Transition>
+</Transition>
+        </Teleport>
     </div>
 </template>

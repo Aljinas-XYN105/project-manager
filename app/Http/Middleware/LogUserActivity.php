@@ -15,7 +15,7 @@ class LogUserActivity
     // Auth routes are logged by AuthActivitySubscriber; polling routes are noise.
     private const SKIP_ROUTES = [
         'login', 'logout', 'register', 'password.*', 'verification.*',
-        'notifications.read', 'notifications.read-all', 'presence.ping',
+        'notifications.read', 'notifications.read-all', 'presence.ping', 'attendance.activity',
     ];
 
     private const HIDDEN_INPUT = [

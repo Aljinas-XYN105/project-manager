@@ -1,4 +1,5 @@
 <script setup>
+import { useFloating } from '@/Composables/useFloating'
 import { ref, computed, onMounted, onBeforeUnmount, nextTick } from 'vue'
 
 const props = defineProps({
@@ -10,6 +11,7 @@ const emit = defineEmits(['update:modelValue'])
 const open    = ref(false)
 const search  = ref('')
 const root    = ref(null)
+const { panel, style: panelStyle } = useFloating(open, root)
 const inputEl = ref(null)
 
 const filtered = computed(() => {
@@ -40,7 +42,7 @@ function pick(val) {
 }
 
 function handleOutside(e) {
-    if (root.value && !root.value.contains(e.target)) {
+    if (root.value && !root.value.contains(e.target) && !panel.value?.contains(e.target)) {
         open.value = false
     }
 }
@@ -67,16 +69,17 @@ onBeforeUnmount(() => document.removeEventListener('mousedown', handleOutside))
         </button>
 
         <!-- Dropdown -->
-        <Transition
+        <Teleport to="body">
+
+            <Transition
             enter-active-class="transition ease-out duration-100"
             enter-from-class="opacity-0 translate-y-1"
             enter-to-class="opacity-100 translate-y-0"
             leave-active-class="transition ease-in duration-75"
             leave-from-class="opacity-100 translate-y-0"
             leave-to-class="opacity-0 translate-y-1">
-            <div v-if="open"
-                 class="absolute left-0 right-0 top-full mt-1 bg-white dark:bg-slate-800 rounded-xl border border-slate-200 dark:border-slate-700 shadow-xl overflow-hidden"
-                 style="z-index:300">
+<div v-if="open" ref="panel" :style="panelStyle"
+                 class="bg-white dark:bg-slate-800 rounded-xl border border-slate-200 dark:border-slate-700 shadow-xl ">
 
                 <!-- Search input -->
                 <div class="p-2 border-b border-slate-100 dark:border-slate-700">
@@ -136,6 +139,7 @@ onBeforeUnmount(() => document.removeEventListener('mousedown', handleOutside))
                     </div>
                 </div>
             </div>
-        </Transition>
+</Transition>
+        </Teleport>
     </div>
 </template>

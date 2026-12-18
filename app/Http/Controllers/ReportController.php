@@ -630,7 +630,7 @@ class ReportController extends Controller
 
         // ── Tasks from time entries ───────────────────────────────────────────
         $mergedTasks = $entries
-            ->filter(fn ($e) => $e->task_id)
+            ->filter(fn ($e) => $e->task)
             ->groupBy('task_id')
             ->map(function ($taskEntries) {
                 $task = $taskEntries->first()->task;
@@ -993,7 +993,7 @@ class ReportController extends Controller
 
         $totalHours   = round($entries->sum('duration_seconds') / 3600, 1);
         $days         = $from->diffInDays($to) + 1;
-        $taskCount    = $entries->filter(fn ($e) => $e->task_id)->groupBy('task_id')->count();
+        $taskCount    = $entries->filter(fn ($e) => $e->task)->groupBy('task_id')->count();
         $reportsCount = DailyReport::where('user_id', $user->id)->whereBetween('report_date', [$from, $to])->count();
 
         $rows = [
@@ -1017,7 +1017,7 @@ class ReportController extends Controller
         $rows[] = ['Ticket', 'Task', 'Project', 'Status', 'Estimated Hours', 'Hours Logged'];
 
         $taskSectionStart = count($rows);
-        $byTask = $entries->filter(fn ($e) => $e->task_id)->groupBy('task_id')->sortByDesc(fn ($g) => $g->sum('duration_seconds'));
+        $byTask = $entries->filter(fn ($e) => $e->task)->groupBy('task_id')->sortByDesc(fn ($g) => $g->sum('duration_seconds'));
         foreach ($byTask as $taskEntries) {
             $task   = $taskEntries->first()->task;
             $rows[] = [

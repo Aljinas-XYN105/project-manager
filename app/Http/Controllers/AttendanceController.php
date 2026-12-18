@@ -4,7 +4,9 @@ namespace App\Http\Controllers;
 
 use App\Models\Attendance;
 use App\Models\User;
+use App\Services\TimeTrackingService;
 use Illuminate\Http\Request;
+use Illuminate\Support\Facades\Cache;
 use Illuminate\Validation\Rule;
 use Inertia\Inertia;
 
@@ -91,6 +93,7 @@ class AttendanceController extends Controller
     public function clockIn(Request $request)
     {
         Attendance::clockIn($request->user(), $request->ip(), 'manual');
+        app(TimeTrackingService::class)->resumeAutoPaused($request->user());
         $request->user()->forceFill(['availability' => 'available'])->saveQuietly();
 
         return $this->respond($request, 'Clocked in at '.now()->inUserTz()->format('g:i A').'.');
@@ -98,10 +101,42 @@ class AttendanceController extends Controller
 
     public function clockOut(Request $request)
     {
-        $closed = Attendance::clockOut($request->user(), $request->ip());
+        return $this->endShift($request);
+    }
+
+    private function endShift(Request $request, ?int $endedAt = null)
+    {
+        $closed = Attendance::clockOut($request->user(), $request->ip(), $endedAt);
         $request->user()->forceFill(['availability' => 'away'])->saveQuietly();
 
         return $this->respond($request, $closed ? 'Clocked out — worked '.$closed->duration_formatted.'.' : 'You were not clocked in.');
+    }
+
+    // Records real interaction, so an idle device can't clock out someone active on another.
+    public function activity(Request $request)
+    {
+        Cache::put($this->activityKey($request), now()->timestamp, now()->addDay());
+
+        return response()->noContent();
+    }
+
+    public function idleClockOut(Request $request)
+    {
+        $user = $request->user();
+
+        $idle = $request->input('reason') === 'idle';
+        if ($idle && Cache::get($this->activityKey($request), 0) > now()->subHours(2)->timestamp) {
+            return response()->json(['skipped' => true]);
+        }
+
+        app(TimeTrackingService::class)->pauseAllRunning($user, autoPaused: true);
+
+        return $this->endShift($request, $request->integer('ended_at') ?: null);
+    }
+
+    private function activityKey(Request $request): string
+    {
+        return 'last-activity:'.$request->user()->id;
     }
 
     // Called by sendBeacon on tab/window close — no response body needed.

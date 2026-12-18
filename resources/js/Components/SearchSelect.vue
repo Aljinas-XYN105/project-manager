@@ -1,4 +1,5 @@
 <script setup>
+import { useFloating } from '@/Composables/useFloating'
 import { ref, computed, nextTick } from 'vue'
 import UserAvatar from '@/Components/UserAvatar.vue'
 
@@ -17,6 +18,7 @@ const open = ref(false)
 const query = ref('')
 const searchInput = ref(null)
 const wrapper = ref(null)
+const { panel, style: panelStyle } = useFloating(open, wrapper)
 
 function optVal(o) { return typeof o === 'string' ? o : o.value }
 function optLabel(o) { return typeof o === 'string' ? o : o.label }
@@ -58,7 +60,7 @@ function pick(val) {
 }
 
 function handleBlur(e) {
-    if (!wrapper.value?.contains(e.relatedTarget)) {
+    if (!wrapper.value?.contains(e.relatedTarget) && !panel.value?.contains(e.relatedTarget)) {
         setTimeout(closeDropdown, 100)
     }
 }
@@ -93,8 +95,9 @@ function onKeydown(e) {
                :class="open ? 'rotate-180' : ''"></i>
         </button>
 
-        <div v-if="open"
-             class="absolute z-50 mt-1 w-full rounded-xl border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-800 shadow-lg overflow-hidden"
+        <Teleport to="body">
+<div v-if="open" ref="panel" :style="panelStyle" @keydown="onKeydown"
+             class="rounded-xl border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-800 shadow-lg"
         >
             <div class="relative border-b border-slate-100 dark:border-slate-700">
                 <i class="bi bi-search absolute left-3 top-1/2 -translate-y-1/2 text-slate-400 text-xs pointer-events-none"></i>
@@ -141,5 +144,6 @@ function onKeydown(e) {
                 </li>
             </ul>
         </div>
+</Teleport>
     </div>
 </template>

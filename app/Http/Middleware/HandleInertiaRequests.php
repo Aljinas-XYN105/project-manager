@@ -59,6 +59,7 @@ class HandleInertiaRequests extends Middleware
                 'info'    => fn () => $request->session()->get('info'),
             ],
             'appName' => config('app.name'),
+            'csrfToken' => fn () => csrf_token(),
             'navBadges' => fn () => $user ? $this->navBadges($user) : [],
             'unreadChatCount' => fn () => $user ? $this->unreadChatCount($user) : 0,
             'presence' => fn () => $user ? $this->presenceData($user) : null,

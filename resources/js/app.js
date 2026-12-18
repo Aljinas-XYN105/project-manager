@@ -2,7 +2,7 @@ import './bootstrap';
 import '../css/app.css';
 
 import { createApp, h } from 'vue';
-import { createInertiaApp } from '@inertiajs/vue3';
+import { createInertiaApp, router } from '@inertiajs/vue3';
 import { resolvePageComponent } from 'laravel-vite-plugin/inertia-helpers';
 import { ZiggyVue } from 'ziggy-js';
 
@@ -30,6 +30,12 @@ window.addEventListener('offline', () => {
     }, 800);
 });
 window.addEventListener('online', () => clearTimeout(offlineTimer));
+
+// Inertia never reloads the document, so keep the CSRF meta tag current for fetch() calls.
+router.on('navigate', (event) => {
+    const token = event.detail.page.props.csrfToken;
+    if (token) document.querySelector('meta[name="csrf-token"]')?.setAttribute('content', token);
+});
 
 createInertiaApp({
     title: (title) => `${title} — Workzen`,

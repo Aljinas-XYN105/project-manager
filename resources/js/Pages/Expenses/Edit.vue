@@ -72,7 +72,7 @@ function submit() {
                 <!-- Title -->
                 <div>
                     <label class="form-label">Title *</label>
-                    <input v-model="form.title" type="text" class="input" :class="{'border-rose-400': formErrors.title}" placeholder="e.g. Flight to Mumbai" />
+                    <input v-model="form.title" type="text" class="form-input" :class="{'border-rose-400': formErrors.title}" placeholder="e.g. Flight to Mumbai" />
                     <p v-if="formErrors.title" class="form-error">{{ formErrors.title }}</p>
                 </div>
 
@@ -80,12 +80,12 @@ function submit() {
                 <div class="grid grid-cols-2 gap-4">
                     <div>
                         <label class="form-label">Amount *</label>
-                        <input v-model="form.amount" type="number" step="0.01" min="0.01" class="input" :class="{'border-rose-400': formErrors.amount}" />
+                        <input v-model="form.amount" type="number" step="0.01" min="0.01" class="form-input" :class="{'border-rose-400': formErrors.amount}" />
                         <p v-if="formErrors.amount" class="form-error">{{ formErrors.amount }}</p>
                     </div>
                     <div>
                         <label class="form-label">Currency</label>
-                        <input v-model="form.currency" type="text" maxlength="3" class="input" placeholder="INR" />
+                        <input v-model="form.currency" type="text" maxlength="3" class="form-input" placeholder="INR" />
                     </div>
                 </div>
 
@@ -109,14 +109,14 @@ function submit() {
                 <!-- Date -->
                 <div>
                     <label class="form-label">Expense Date *</label>
-                    <DatePicker v-model="form.expense_date" class="input" :class="{'border-rose-400': formErrors.expense_date}" />
+                    <DatePicker v-model="form.expense_date" />
                     <p v-if="formErrors.expense_date" class="form-error">{{ formErrors.expense_date }}</p>
                 </div>
 
                 <!-- Description -->
                 <div>
                     <label class="form-label">Description</label>
-                    <textarea v-model="form.description" rows="3" class="input" placeholder="Additional details..."></textarea>
+                    <textarea v-model="form.description" rows="3" class="form-input" placeholder="Additional details..."></textarea>
                 </div>
 
                 <!-- Existing receipts -->
@@ -140,6 +140,7 @@ function submit() {
                         <input type="file" multiple accept=".jpg,.jpeg,.png,.pdf,.webp" class="hidden"
                                @change="addFiles($event.target.files)" />
                     </label>
+                    <p v-if="formErrors.receipts" class="form-error mt-1">{{ formErrors.receipts }}</p>
                     <p v-for="err in fileErrors" :key="err" class="form-error mt-1">{{ err }}</p>
                     <div v-if="files.length" class="mt-2 flex flex-wrap gap-2">
                         <span v-for="(f, i) in files" :key="i"

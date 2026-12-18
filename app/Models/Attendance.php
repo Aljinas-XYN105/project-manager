@@ -66,10 +66,13 @@ class Attendance extends Model
             ]);
     }
 
-    public static function clockOut(User $user, ?string $ip): ?self
+    public static function clockOut(User $user, ?string $ip, ?int $endedAt = null): ?self
     {
         $open = static::open()->where('user_id', $user->id)->latest('clock_in_at')->first();
-        $open?->update(['clock_out_at' => now(), 'clock_out_ip' => $ip]);
+        if ($open) {
+            $end = $endedAt ? now()->setTimestamp(max($open->clock_in_at->timestamp, min($endedAt, now()->timestamp))) : now();
+            $open->update(['clock_out_at' => $end, 'clock_out_ip' => $ip]);
+        }
         return $open;
     }
 

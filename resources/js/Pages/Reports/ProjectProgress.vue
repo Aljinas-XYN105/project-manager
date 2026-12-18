@@ -136,7 +136,7 @@ const priorityBreakdown = computed(() => {
                 <form @submit.prevent="applyFilters" class="flex flex-wrap gap-3 items-end">
                     <div><label class="form-label">From</label><DatePicker v-model="form.from" /></div>
                     <div><label class="form-label">To</label><DatePicker v-model="form.to" /></div>
-                    <div>
+                    <div class="w-full sm:w-64 min-w-0">
                         <label class="form-label">Project</label>
                         <SearchSelect :model-value="project.id" :options="projects.map(p => ({ value: p.id, label: p.name }))"
                             @update:model-value="url => goToProject(projects.find(p => p.id === url)?.show_url)" />

@@ -1,4 +1,5 @@
 <script setup>
+import { useFloating } from '@/Composables/useFloating'
 import { ref, computed, onMounted, onBeforeUnmount } from 'vue'
 
 const props = defineProps({
@@ -11,6 +12,7 @@ const emit = defineEmits(['update:modelValue'])
 
 const open    = ref(false)
 const root    = ref(null)
+const { panel, style: panelStyle } = useFloating(open, root, 224)
 
 const hours = Array.from({ length: 24 }, (_, i) => String(i).padStart(2, '0'))
 const minutes = ['00', '15', '30', '45']
@@ -42,7 +44,7 @@ function clear() {
 }
 
 function handleOutside(e) {
-    if (root.value && !root.value.contains(e.target)) open.value = false
+    if (root.value && !root.value.contains(e.target) && !panel.value?.contains(e.target)) open.value = false
 }
 
 onMounted(()       => document.addEventListener('mousedown', handleOutside))
@@ -83,16 +85,17 @@ onBeforeUnmount(() => document.removeEventListener('mousedown', handleOutside))
         </button>
 
         <!-- Dropdown panel -->
-        <Transition
+        <Teleport to="body">
+
+            <Transition
             enter-active-class="transition ease-out duration-100"
             enter-from-class="opacity-0 translate-y-1"
             enter-to-class="opacity-100 translate-y-0"
             leave-active-class="transition ease-in duration-75"
             leave-from-class="opacity-100 translate-y-0"
             leave-to-class="opacity-0 translate-y-1">
-            <div v-if="open"
-                 class="absolute left-0 top-full mt-1 z-50 bg-white dark:bg-slate-900 rounded-xl border border-slate-200 dark:border-slate-700 shadow-xl p-3"
-                 style="min-width:14rem">
+<div v-if="open" ref="panel" :style="panelStyle"
+                 class="bg-white dark:bg-slate-900 rounded-xl border border-slate-200 dark:border-slate-700 shadow-xl p-3">
 
                 <div class="flex gap-2">
                     <!-- Hours -->
@@ -133,6 +136,7 @@ onBeforeUnmount(() => document.removeEventListener('mousedown', handleOutside))
                             class="text-xs text-slate-400 hover:text-slate-600">Clear</button>
                 </div>
             </div>
-        </Transition>
+</Transition>
+        </Teleport>
     </div>
 </template>

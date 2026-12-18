@@ -6,12 +6,14 @@ use App\Models\ActivityLog;
 use App\Models\Attendance;
 use App\Models\User;
 use App\Services\TimeTrackingService;
+use Illuminate\Auth\Events\CurrentDeviceLogout;
 use Illuminate\Auth\Events\Failed;
 use Illuminate\Auth\Events\Login;
 use Illuminate\Auth\Events\Logout;
 use Illuminate\Auth\Events\PasswordReset;
 use Illuminate\Auth\Events\Registered;
 use Illuminate\Events\Dispatcher;
+use Illuminate\Support\Facades\Auth;
 use Illuminate\Support\Str;
 
 class AuthActivitySubscriber
@@ -20,6 +22,11 @@ class AuthActivitySubscriber
     {
         $user = $event->user;
         if (! $user instanceof User) {
+            return;
+        }
+
+        // A background poll restoring an expired session is not the user coming back to work.
+        if (Auth::viaRemember() && request()->expectsJson()) {
             return;
         }
 
@@ -32,7 +39,7 @@ class AuthActivitySubscriber
         $this->log('logged in', $user, ['remember' => $event->remember]);
     }
 
-    public function handleLogout(Logout $event): void
+    public function handleLogout(Logout|CurrentDeviceLogout $event): void
     {
         $user = $event->user;
         if (! $user instanceof User) {
@@ -74,6 +81,7 @@ class AuthActivitySubscriber
         return [
             Login::class         => 'handleLogin',
             Logout::class        => 'handleLogout',
+            CurrentDeviceLogout::class => 'handleLogout',
             Failed::class        => 'handleFailed',
             Registered::class    => 'handleRegistered',
             PasswordReset::class => 'handlePasswordReset',

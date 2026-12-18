@@ -3,6 +3,7 @@ import { ref, computed } from 'vue'
 import { router } from '@inertiajs/vue3'
 import AppLayout from '@/Layouts/AppLayout.vue'
 import DatePicker from '@/Components/DatePicker.vue'
+import SearchSelect from '@/Components/SearchSelect.vue'
 
 const props = defineProps({
     leave: Object,
@@ -46,10 +47,7 @@ function submit() {
                 <!-- Leave Type -->
                 <div>
                     <label class="form-label">Leave Type *</label>
-                    <select v-model="form.leave_type_id" class="input" :class="{'border-rose-400': formErrors.leave_type_id}">
-                        <option value="" disabled>Select type</option>
-                        <option v-for="t in types" :key="t.id" :value="t.id">{{ t.name }}</option>
-                    </select>
+                    <SearchSelect v-model="form.leave_type_id" :options="types.map(t => ({ value: t.id, label: t.name }))" placeholder="Select type" />
                     <p v-if="formErrors.leave_type_id" class="form-error">{{ formErrors.leave_type_id }}</p>
                 </div>
 
@@ -57,12 +55,12 @@ function submit() {
                 <div class="grid grid-cols-2 gap-4">
                     <div>
                         <label class="form-label">Start Date *</label>
-                        <DatePicker v-model="form.start_date" class="input" :class="{'border-rose-400': formErrors.start_date}" />
+                        <DatePicker v-model="form.start_date" />
                         <p v-if="formErrors.start_date" class="form-error">{{ formErrors.start_date }}</p>
                     </div>
                     <div>
                         <label class="form-label">End Date *</label>
-                        <DatePicker v-model="form.end_date" class="input" :class="{'border-rose-400': formErrors.end_date}" />
+                        <DatePicker v-model="form.end_date" />
                         <p v-if="formErrors.end_date" class="form-error">{{ formErrors.end_date }}</p>
                     </div>
                 </div>
@@ -76,7 +74,7 @@ function submit() {
                 <!-- Reason -->
                 <div>
                     <label class="form-label">Reason <span class="text-slate-400 font-normal">(optional)</span></label>
-                    <textarea v-model="form.reason" rows="3" class="input" placeholder="Reason for leave..."></textarea>
+                    <textarea v-model="form.reason" rows="3" class="form-input" placeholder="Reason for leave..."></textarea>
                 </div>
 
                 <!-- Actions -->

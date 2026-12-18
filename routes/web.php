@@ -234,6 +234,8 @@ Route::middleware(['auth', 'verified'])->group(function () {
     Route::post('attendance/clock-in', [AttendanceController::class, 'clockIn'])->name('attendance.clock-in');
     Route::post('attendance/clock-out', [AttendanceController::class, 'clockOut'])->name('attendance.clock-out');
     Route::post('attendance/beacon-clock-out', [AttendanceController::class, 'beaconClockOut'])->name('attendance.beacon-clock-out');
+    Route::post('attendance/activity', [AttendanceController::class, 'activity'])->name('attendance.activity');
+    Route::post('attendance/idle-clock-out', [AttendanceController::class, 'idleClockOut'])->name('attendance.idle-clock-out');
     Route::patch('me/availability', [AttendanceController::class, 'availability'])->name('me.availability');
 
     // Admin (super admin panel)

@@ -39,7 +39,8 @@ class AuthenticatedSessionController extends Controller
      */
     public function destroy(Request $request): RedirectResponse
     {
-        Auth::guard('web')->logout();
+        // Keeps the remember-me token, so other devices stay signed in.
+        Auth::guard('web')->logoutCurrentDevice();
 
         $request->session()->invalidate();
 

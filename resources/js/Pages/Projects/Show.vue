@@ -180,7 +180,7 @@ const taskRows = [
                     </div>
                 </div>
             </div>
-            <div class="flex items-center gap-2">
+            <div class="flex items-center gap-2 flex-wrap">
                 <Link :href="project.notes_url" class="btn-ghost btn-sm">
                     <i class="bi bi-journal-text"></i> Notes
                 </Link>

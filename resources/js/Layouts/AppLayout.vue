@@ -214,7 +214,7 @@
         </button>
 
         <!-- Global search -->
-        <div ref="searchContainerRef" class="relative flex-1 max-w-sm">
+        <div ref="searchContainerRef" class="header-search relative flex-1 max-w-sm">
           <i class="bi absolute left-3 top-1/2 -translate-y-1/2 text-slate-400 dark:text-slate-600 text-xs pointer-events-none"
              :class="searchLoading ? 'bi-arrow-repeat animate-spin' : 'bi-search'"></i>
           <input
@@ -653,7 +653,7 @@
   <!-- Overtime alert modal -->
   <Teleport to="body">
     <Transition name="ot-fade">
-      <div v-if="overtimeAlertOpen"
+      <div v-if="overtimeOpen"
            class="fixed inset-0 z-[9999] flex items-center justify-center p-4"
            style="background:rgba(15,23,42,.7);backdrop-filter:blur(4px)">
         <div class="w-full max-w-sm rounded-2xl overflow-hidden shadow-2xl"
@@ -669,19 +669,19 @@
               which exceeds your scheduled {{ workingHoursPerDay }}h day.
             </p>
             <p class="text-xs text-amber-400 mt-3 font-medium">
-              Auto clock-out in <span class="font-mono">{{ fmtCountdown(overtimeAutooutSecs) }}</span>
+              Auto clock-out in <span class="font-mono">{{ fmtCountdown(secondsLeft) }}</span>
             </p>
           </div>
           <div class="flex gap-3 px-6 pb-6">
-            <button @click="dismissOvertimeAlert"
+            <button @click="stillWorking"
                     class="flex-1 py-2.5 rounded-xl text-sm font-semibold transition-colors"
                     style="background:#334155;color:#e2e8f0">
               <i class="bi bi-play-fill mr-1"></i> Still working
             </button>
-            <button @click="() => { overtimeAlertOpen = false; clearInterval(overtimeCountdownTimer); try { sessionStorage.removeItem(OVERTIME_KEY); } catch(_){} sendPresence('/attendance/clock-out', 'post') }"
+            <button @click="autoClockOut('overtime')"
                     class="flex-1 py-2.5 rounded-xl text-sm font-semibold transition-colors"
                     style="background:#f59e0b;color:#1e293b">
-              <i class="bi bi-box-arrow-right mr-1"></i> Clock out
+              <i class="bi bi-clock mr-1"></i> Clock out
             </button>
           </div>
         </div>
@@ -692,7 +692,7 @@
   <!-- Idle warning modal -->
   <Teleport to="body">
     <Transition name="ot-fade">
-      <div v-if="idleWarningOpen"
+      <div v-if="idleOpen"
            class="fixed inset-0 z-[9999] flex items-center justify-center p-4"
            style="background:rgba(15,23,42,.75);backdrop-filter:blur(4px)">
         <div class="w-full max-w-sm rounded-2xl overflow-hidden shadow-2xl"
@@ -707,16 +707,16 @@
               You've been inactive for a while. You'll be automatically clocked out.
             </p>
             <p class="text-xs mt-3 font-medium" style="color:#a5b4fc">
-              Auto clock-out in <span class="font-mono">{{ fmtCountdown(idleCountdownSecs) }}</span>
+              Auto clock-out in <span class="font-mono">{{ fmtCountdown(secondsLeft) }}</span>
             </p>
           </div>
           <div class="flex gap-3 px-6 pb-6">
-            <button @click="dismissIdleWarning"
+            <button @click="stillHere"
                     class="flex-1 py-2.5 rounded-xl text-sm font-semibold transition-colors"
                     style="background:#6366f1;color:#fff">
               <i class="bi bi-hand-thumbs-up mr-1"></i> I'm still here
             </button>
-            <button @click="idleLogout"
+            <button @click="autoClockOut('manual')"
                     class="flex-1 py-2.5 rounded-xl text-sm font-semibold transition-colors"
                     style="background:#334155;color:#e2e8f0">
               <i class="bi bi-clock mr-1"></i> Clock out
@@ -725,6 +725,22 @@
         </div>
       </div>
     </Transition>
+  </Teleport>
+
+  <!-- Shown after an automatic clock-out so it isn't missed -->
+  <Teleport to="body">
+    <div v-if="noticeOpen" role="dialog" aria-modal="true"
+         class="fixed inset-0 z-[9999] flex items-center justify-center p-4 bg-slate-900/70 backdrop-blur-sm">
+      <div class="w-full max-w-sm rounded-2xl shadow-2xl bg-white dark:bg-slate-800 p-6 text-center">
+        <i class="bi bi-clock-history text-3xl text-violet-500"></i>
+        <h2 class="mt-2 text-lg font-bold text-slate-900 dark:text-white">You were clocked out</h2>
+        <p class="mt-1 text-sm text-slate-500 dark:text-slate-400">You're still signed in. Running timers are paused until you clock in again.</p>
+        <div class="mt-5 flex gap-3">
+          <button @click="noticeOpen = false" class="btn-ghost flex-1 justify-center">Close</button>
+          <button @click="noticeOpen = false; sendPresence('/attendance/clock-in', 'post')" class="btn-primary flex-1 justify-center">Clock in</button>
+        </div>
+      </div>
+    </div>
   </Teleport>
 
   <ConfirmDialog />
@@ -738,6 +754,7 @@ import ProjectSelect from '@/Components/ProjectSelect.vue';
 import SearchSelect from '@/Components/SearchSelect.vue';
 import ConfirmDialog from '@/Components/ConfirmDialog.vue';
 import { useClickOutside } from '@/Composables/useClickOutside';
+import { useAutoClockOut, ACTIVITY_KEY } from '@/Composables/useAutoClockOut';
 
 const page = usePage();
 
@@ -915,6 +932,7 @@ const userInitials = computed(() => {
 });
 
 function logout() {
+  localStorage.removeItem(ACTIVITY_KEY);
   router.post(route('logout'));
 }
 
@@ -1036,20 +1054,6 @@ const presenceWorkedMinutes = ref(page.props.presence?.workedMinutes ?? 0);
 const presenceElapsed       = ref('0h 00m');
 const workingHoursPerDay    = ref(page.props.presence?.workingHoursPerDay ?? 8);
 
-// ── Overtime alert ─────────────────────────────────────────────
-const overtimeAlertOpen     = ref(false);
-const overtimeAutooutSecs   = ref(600); // 10-minute countdown
-let   overtimeAlertTimer    = null;
-let   overtimeCountdownTimer = null;
-
-function totalWorkedMins() {
-  let mins = presenceWorkedMinutes.value;
-  if (presenceClockedIn.value && presenceClockInAt.value) {
-    mins += Math.max(0, Math.floor((Date.now() - presenceClockInAt.value) / 60000));
-  }
-  return mins;
-}
-
 function playAlertSound() {
   try {
     const ctx = new (window.AudioContext || window.webkitAudioContext)();
@@ -1080,46 +1084,6 @@ function playMsgSound() {
   } catch(_) {}
 }
 
-const OVERTIME_KEY = 'ot_autoout_at';
-
-function startOvertimeCountdown(remainingSecs = 600) {
-  overtimeAutooutSecs.value = remainingSecs;
-  // Persist the auto-out deadline so navigation doesn't reset it
-  try { sessionStorage.setItem(OVERTIME_KEY, String(Date.now() + remainingSecs * 1000)); } catch (_) {}
-  clearInterval(overtimeCountdownTimer);
-  overtimeCountdownTimer = setInterval(() => {
-    overtimeAutooutSecs.value--;
-    if (overtimeAutooutSecs.value <= 0) {
-      clearInterval(overtimeCountdownTimer);
-      try { sessionStorage.removeItem(OVERTIME_KEY); } catch (_) {}
-      overtimeAlertOpen.value = false;
-      sendPresence('/attendance/clock-out', 'post');
-    }
-  }, 1000);
-}
-
-function dismissOvertimeAlert() {
-  overtimeAlertOpen.value = false;
-  clearInterval(overtimeCountdownTimer);
-  try { sessionStorage.removeItem(OVERTIME_KEY); } catch (_) {}
-  // Suppress for 2 hours
-  overtimeAlertTimer = setTimeout(checkOvertime, 2 * 60 * 60 * 1000);
-}
-
-function checkOvertime() {
-  if (!presenceClockedIn.value) return;
-  const worked = totalWorkedMins();
-  const limit  = workingHoursPerDay.value * 60;
-  if (worked >= limit + 30) { // alert 30 min after expected end
-    overtimeAlertOpen.value = true;
-    playAlertSound();
-    startOvertimeCountdown();
-  } else {
-    // Check again in 5 minutes
-    overtimeAlertTimer = setTimeout(checkOvertime, 5 * 60 * 1000);
-  }
-}
-
 function fmtCountdown(secs) {
   return `${Math.floor(secs / 60)}:${String(secs % 60).padStart(2, '0')}`;
 }
@@ -1144,19 +1108,31 @@ function togglePresence() {
   presenceOpen.value = !presenceOpen.value;
 }
 
+function totalWorkedMins() {
+  let mins = presenceWorkedMinutes.value;
+  if (presenceClockedIn.value && presenceClockInAt.value) {
+    mins += Math.max(0, Math.floor((Date.now() - presenceClockInAt.value) / 60000));
+  }
+  return mins;
+}
+
+function applyPresence(data) {
+  presenceAvailability.value = data.availability;
+  if (data.clocked_in !== presenceClockedIn.value) {
+    if (!data.clocked_in && presenceClockInAt.value) {
+      presenceWorkedMinutes.value = totalWorkedMins();
+    }
+    presenceClockedIn.value = data.clocked_in;
+    presenceClockInAt.value = data.clock_in_at ? new Date(data.clock_in_at) : null;
+  }
+  tickPresence();
+}
+
 async function sendPresence(url, method, body = {}) {
   presenceBusy.value = true;
   try {
     const r = await window.axios({ url, method, data: body });
-    presenceAvailability.value = r.data.availability;
-    if (r.data.clocked_in !== presenceClockedIn.value) {
-      if (!r.data.clocked_in && presenceClockInAt.value) {
-        presenceWorkedMinutes.value += Math.max(0, Math.floor((Date.now() - presenceClockInAt.value) / 60000));
-      }
-      presenceClockedIn.value = r.data.clocked_in;
-      presenceClockInAt.value = r.data.clock_in_at ? new Date(r.data.clock_in_at) : null;
-    }
-    tickPresence();
+    applyPresence(r.data);
     addToast(r.data.message, 'success');
   } catch (_) {
     addToast('Could not update your status', 'error');
@@ -1175,71 +1151,14 @@ function toggleClock() {
   sendPresence(presenceClockedIn.value ? '/attendance/clock-out' : '/attendance/clock-in', 'post');
 }
 
-// ── Idle detection (auto-logout after 2 h inactivity) ──────────
-const IDLE_MS            = 2 * 60 * 60 * 1000; // 2 hours
-const IDLE_KEY           = 'idle_autoout_at';
-const idleWarningOpen    = ref(false);
-const idleCountdownSecs  = ref(600);
-let   idleLastActivity   = Date.now();
-let   idleCheckTimer     = null;
-let   idleCountdownTimer = null;
-
-function resetIdleTimer() {
-  idleLastActivity = Date.now();
-  if (idleWarningOpen.value) dismissIdleWarning();
-}
-
-function startIdleCountdown(remainingSecs = 600) {
-  idleCountdownSecs.value = remainingSecs;
-  try { sessionStorage.setItem(IDLE_KEY, String(Date.now() + remainingSecs * 1000)); } catch (_) {}
-  clearInterval(idleCountdownTimer);
-  idleCountdownTimer = setInterval(() => {
-    idleCountdownSecs.value--;
-    if (idleCountdownSecs.value <= 0) {
-      clearInterval(idleCountdownTimer);
-      try { sessionStorage.removeItem(IDLE_KEY); } catch (_) {}
-      idleWarningOpen.value = false;
-      idleLogout();
-    }
-  }, 1000);
-}
-
-function dismissIdleWarning() {
-  idleWarningOpen.value = false;
-  clearInterval(idleCountdownTimer);
-  try { sessionStorage.removeItem(IDLE_KEY); } catch (_) {}
-  idleLastActivity = Date.now();
-  idleCheckTimer = setTimeout(checkIdle, 60 * 1000);
-}
-
-async function idleLogout() {
-  idleWarningOpen.value = false;
-  clearInterval(idleCountdownTimer);
-  try { sessionStorage.removeItem(IDLE_KEY); } catch (_) {}
-  if (presenceClockedIn.value) {
-    try { await window.axios.post('/attendance/clock-out'); } catch (_) {}
-  }
-}
-
-function checkIdle() {
-  if (idleWarningOpen.value) return;
-  const elapsed = Date.now() - idleLastActivity;
-  if (elapsed >= IDLE_MS) {
-    idleWarningOpen.value = true;
-    playAlertSound();
-    // Resume persisted countdown if one was pending
-    try {
-      const stored = sessionStorage.getItem(IDLE_KEY);
-      const secsLeft = stored ? Math.round((Number(stored) - Date.now()) / 1000) : 600;
-      startIdleCountdown(Math.max(1, secsLeft));
-    } catch (_) {
-      startIdleCountdown();
-    }
-  } else {
-    const untilIdle = IDLE_MS - elapsed;
-    idleCheckTimer = setTimeout(checkIdle, Math.min(untilIdle, 60 * 1000));
-  }
-}
+// ── Automatic clock-out (never signs the user out) ─────────────
+const { idleOpen, overtimeOpen, noticeOpen, secondsLeft, stillHere, stillWorking, autoClockOut } = useAutoClockOut({
+  clockedIn: presenceClockedIn,
+  workedMinutes: totalWorkedMins,
+  dayMinutes: () => workingHoursPerDay.value * 60,
+  onClockedOut: applyPresence,
+  alert: playAlertSound,
+});
 
 // ── Multi-timer widget ─────────────────────────────────────────
 const timerOpen         = ref(false);
@@ -1365,28 +1284,6 @@ onMounted(() => {
   document.addEventListener('keydown', onKeydown);
   window.addEventListener('beforeunload', sendBeaconClockOut);
 
-  // Idle detection — reset timer on any user interaction
-  ['mousemove', 'keydown', 'touchstart', 'click', 'scroll'].forEach(
-    evt => document.addEventListener(evt, resetIdleTimer, { passive: true })
-  );
-  // Resume persisted idle countdown if present (e.g. after navigation while modal was open)
-  try {
-    const stored = sessionStorage.getItem(IDLE_KEY);
-    if (stored) {
-      const secsLeft = Math.round((Number(stored) - Date.now()) / 1000);
-      if (secsLeft <= 0) {
-        sessionStorage.removeItem(IDLE_KEY);
-        idleLogout();
-      } else {
-        idleWarningOpen.value = true;
-        startIdleCountdown(secsLeft);
-      }
-    } else {
-      idleCheckTimer = setTimeout(checkIdle, 60 * 1000);
-    }
-  } catch (_) {
-    idleCheckTimer = setTimeout(checkIdle, 60 * 1000);
-  }
   refreshTimers();
   fetchNotifs();
   tickPresence();
@@ -1394,26 +1291,6 @@ onMounted(() => {
   timerPoll    = setInterval(refreshTimers, 30000);
   presenceTick = setInterval(tickPresence, 30000);
   notifPoll    = setInterval(fetchNotifs,  60000);
-  // Resume overtime countdown if one was pending before navigation
-  try {
-    const storedAt = sessionStorage.getItem(OVERTIME_KEY);
-    if (storedAt && presenceClockedIn.value) {
-      const secsLeft = Math.round((Number(storedAt) - Date.now()) / 1000);
-      if (secsLeft <= 0) {
-        sessionStorage.removeItem(OVERTIME_KEY);
-        sendPresence('/attendance/clock-out', 'post');
-      } else {
-        overtimeAlertOpen.value = true;
-        startOvertimeCountdown(secsLeft);
-      }
-    } else {
-      // Start overtime check after 5 minutes
-      overtimeAlertTimer = setTimeout(checkOvertime, 5 * 60 * 1000);
-    }
-  } catch (_) {
-    overtimeAlertTimer = setTimeout(checkOvertime, 5 * 60 * 1000);
-  }
-
   // Global chat sound: listen on the user's personal channel for new messages
   if (window.Echo) {
     const authId = page.props.auth?.user?.id;
@@ -1437,13 +1314,6 @@ onUnmounted(() => {
   clearInterval(timerPoll);
   clearInterval(presenceTick);
   clearInterval(notifPoll);
-  clearTimeout(overtimeAlertTimer);
-  clearInterval(overtimeCountdownTimer);
-  clearTimeout(idleCheckTimer);
-  clearInterval(idleCountdownTimer);
-  ['mousemove', 'keydown', 'touchstart', 'click', 'scroll'].forEach(
-    evt => document.removeEventListener(evt, resetIdleTimer)
-  );
   if (chatEchoChannel) chatEchoChannel.stopListening('.message.sent');
 });
 

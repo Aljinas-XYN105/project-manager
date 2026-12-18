@@ -493,7 +493,7 @@ onBeforeUnmount(() => {
 <template>
     <AppLayout :title="convTitle()">
         <!-- Full-height thread -->
-        <div class="ct-thread -mt-6 -mx-4 lg:-mx-5" style="height:calc(100vh - 7rem)">
+        <div class="ct-thread -mt-5 -mb-5 -mx-4 lg:-mx-5" style="height:calc(100dvh - 3.5rem)">
 
             <!-- Header -->
             <div class="ct-header">

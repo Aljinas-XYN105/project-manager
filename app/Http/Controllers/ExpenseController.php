@@ -144,6 +144,9 @@ class ExpenseController extends Controller
         ]);
 
         $newReceipts = $expense->receipts ?? [];
+        if (count($newReceipts) + count($request->file('receipts', [])) > 10) {
+            return back()->withErrors(['receipts' => 'An expense can have at most 10 receipts.']);
+        }
         foreach ($request->file('receipts', []) as $file) {
             $newReceipts[] = [
                 'path' => $file->store('expenses/receipts', 'private'),

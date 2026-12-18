@@ -1,4 +1,5 @@
 <script setup>
+import { useFloating } from '@/Composables/useFloating'
 import { ref, computed, watch, nextTick } from 'vue'
 
 const props = defineProps({
@@ -15,6 +16,7 @@ const open = ref(false)
 const query = ref('')
 const searchInput = ref(null)
 const wrapper = ref(null)
+const { panel, style: panelStyle } = useFloating(open, wrapper, 220)
 
 const selected = computed(() =>
     props.projects.find(p => p.id === props.modelValue) ?? null
@@ -49,7 +51,7 @@ function pick(id) {
 
 function handleBlur(e) {
     // close only if focus moved outside the component
-    if (!wrapper.value?.contains(e.relatedTarget)) {
+    if (!wrapper.value?.contains(e.relatedTarget) && !panel.value?.contains(e.relatedTarget)) {
         setTimeout(closeDropdown, 100)
     }
 }
@@ -79,8 +81,9 @@ function onKeydown(e) {
         </button>
 
         <!-- Dropdown -->
-        <div v-if="open"
-             class="absolute z-50 mt-1 w-full rounded-xl border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-800 shadow-lg overflow-hidden"
+        <Teleport to="body">
+<div v-if="open" ref="panel" :style="panelStyle" @keydown="onKeydown"
+             class="rounded-xl border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-800 shadow-lg"
         >
             <!-- Search input -->
             <div class="relative border-b border-slate-100 dark:border-slate-700">
@@ -129,5 +132,6 @@ function onKeydown(e) {
                 </li>
             </ul>
         </div>
+</Teleport>
     </div>
 </template>

@@ -177,6 +177,10 @@ class LeaveController extends Controller
             throw ValidationException::withMessages(['start_date' => 'The selected dates are all weekends or company holidays.']);
         }
 
+        if ($start->diffInDays($end) > 90) {
+            throw ValidationException::withMessages(['end_date' => 'A single request can cover at most 90 days.']);
+        }
+
         $clash = $user->leaveRequests()->active()->where('id', '!=', $leave->id)
             ->overlapping($start->toDateString(), $end->toDateString())->with('type')->first();
         if ($clash) {
@@ -185,7 +189,9 @@ class LeaveController extends Controller
 
         if (! $type->is_unlimited) {
             $used = collect($user->leaveUsage($start->year))->get($type->id, ['approved' => 0, 'pending' => 0]);
-            $usedDays = ($used['approved'] ?? 0) + ($used['pending'] ?? 0) - $leave->days;
+            // This request's own days only count against the balance it is already in.
+            $ownDays = $leave->leave_type_id === $type->id && $leave->start_date->year === $start->year ? $leave->days : 0;
+            $usedDays = ($used['approved'] ?? 0) + ($used['pending'] ?? 0) - $ownDays;
             $left = $type->days_per_year - $usedDays;
             if ($days > $left) {
                 throw ValidationException::withMessages(['leave_type_id' => "Only {$left} day(s) of {$type->name} left in {$start->year} (requested {$days})."]);

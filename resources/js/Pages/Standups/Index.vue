@@ -79,7 +79,7 @@ const pendingCount   = computed(() => props.users.length - submittedCount.value)
                     <p class="text-sm text-slate-500 mt-0.5">Click a member to review their tasks during standup.</p>
                 </div>
 
-                <div class="flex items-center gap-3">
+                <div class="flex items-center gap-3 flex-wrap">
                     <!-- Date chip -->
                     <a :href="`${calendar_url}?return_date=${date}`"
                        class="flex items-center gap-2 px-3.5 py-2 rounded-xl border border-slate-200 dark:border-slate-700

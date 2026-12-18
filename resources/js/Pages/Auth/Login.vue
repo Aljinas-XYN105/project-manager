@@ -10,7 +10,7 @@ const props = defineProps({
     register_url: String,
 })
 
-const form = ref({ email: '', password: '', remember: false })
+const form = ref({ email: '', password: '' })
 const errors = ref({})
 const processing = ref(false)
 const showPassword = ref(false)
@@ -77,16 +77,6 @@ function submit() {
                     <i class="bi bi-exclamation-circle"></i>{{ errors.password }}
                 </p>
             </div>
-
-            <!-- Remember me -->
-            <label class="flex items-center gap-2.5 cursor-pointer select-none group">
-                <div class="relative">
-                    <input v-model="form.remember" type="checkbox" class="sr-only peer">
-                    <div class="w-4 h-4 rounded border border-slate-300 peer-checked:bg-violet-600 peer-checked:border-violet-600 transition"></div>
-                    <i class="bi bi-check text-white text-xs absolute top-1/2 left-1/2 -translate-x-1/2 -translate-y-1/2 opacity-0 peer-checked:opacity-100 transition pointer-events-none"></i>
-                </div>
-                <span class="text-sm text-slate-500 group-hover:text-slate-700 transition">Remember me for 30 days</span>
-            </label>
 
             <!-- Submit -->
             <button type="submit" :disabled="processing"
